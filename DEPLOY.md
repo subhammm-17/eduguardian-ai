@@ -100,9 +100,6 @@ To change a key: Render dashboard → the `eduguardian-ai` service →
 - **The site falls asleep.** After **15 minutes** with no visitors, Render stops
   the server. The next visitor waits **about a minute** while it wakes up, then
   it is fast again. Before a demo, open the site a minute early.
-  (Optional: a free monitor such as UptimeRobot can open `/health` every
-  10 minutes to keep it awake. One always-on site uses about 744 of the 750 free
-  hours a month, so don't do this for a second site.)
 - **Small server.** The free server has 512 MB of memory and a small share of
   one CPU. Logging in takes a few seconds (passwords are checked slowly on
   purpose, for safety), and drawing graphs is slower than on your laptop.
@@ -152,3 +149,17 @@ These are already set up in the code and in `render.yaml`:
 | The page loads slowly the first time | It was asleep. Wait about a minute. |
 | "Too many login attempts" for everyone | Check `CLIENT_IP_HEADER` is `CF-Connecting-IP` in **Environment**. |
 | Accounts disappear after a while | `DATABASE_URL` isn't set, so the site fell back to a file on Render's disk. Set it as in step 3. |
+
+## Where does the time go? (speed check)
+
+Every answer writes one line to Render's **Logs** page, like:
+
+```
+[timing] maths / openai/gpt-oss-120b: preparing 0.2s, first words after 1.4s, full answer after 6.3s
+```
+
+- **preparing**: checks and database work before the AI is asked.
+- **first words**: how long the AI took to start writing.
+- **full answer**: when the last word arrived.
+- `[answer] ... starting the backup too` means the main AI was slow, so the other one was asked as well.
+- `(cached)` means the same first question was asked before, so the saved answer was sent at once.

@@ -1,7 +1,7 @@
 // Teacher dashboard (teacher.html).
 // A teacher makes classes, shares a join code, sees each student's progress
 // and can turn on hint mode for the whole class. All of it lives in backend/classes.py.
-import * as api from "./api.js?v=19";
+import * as api from "./api.js?v=20";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
