@@ -99,12 +99,7 @@ To change a key: Render dashboard → the `eduguardian-ai` service →
 
 - **The site falls asleep.** After **15 minutes** with no visitors, Render stops
   the server. The next visitor waits **about a minute** while it wakes up, then
-  it is fast again. To stop this, the repository has a small GitHub job,
-  `.github/workflows/keep-awake.yml`, that opens `/health` every 10 minutes.
-  It starts by itself once it is on the `main` branch (see **Actions** on GitHub).
-  If your Render address is different, change `SITE_URL` in that file.
-  One always-on site uses about 744 of the 750 free hours a month, so don't do
-  this for a second site.
+  it is fast again. Before a demo, open the site a minute early.
 - **Small server.** The free server has 512 MB of memory and a small share of
   one CPU. Logging in takes a few seconds (passwords are checked slowly on
   purpose, for safety), and drawing graphs is slower than on your laptop.
