@@ -203,12 +203,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Logo */
 .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; color: var(--text); text-decoration: none !important; letter-spacing: -0.01em; }
-.logo-mark {
-  width: 26px; height: 26px; border-radius: 7px;
-  background: var(--accent); color: var(--on-accent);
-  display: grid; place-items: center;
-}
-.logo-mark svg { width: 15px; height: 15px; }
+/* The notebook-and-bookmark logo (same drawing as assets/logo.svg) */
+.logo-mark { width: 30px; height: 30px; display: grid; place-items: center; flex: none; }
+.logo-mark svg { width: 30px; height: 30px; }
 
 /* ---------- Info boxes (shared page layout pieces) ---------- */
 .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }

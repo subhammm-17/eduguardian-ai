@@ -1,0 +1,226 @@
+/* Doodle mode: a bright "exercise book" look for the workspace.
+   It is switched on by look.js, which puts data-look="doodle" on <html>.
+   Part 1 swaps the colour and font tokens from styles.css, so every page,
+   chart and diagram follows automatically. Part 2 adds the notebook touches
+   (graph paper, ink outlines, taped-in cards, marker colours). */
+
+/* ---------- Doodle mode switch (shown in both looks) ---------- */
+.look-switch {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 4px 0 12px;
+  border: 1px solid var(--border-strong); border-radius: 999px;
+  background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.look-track {
+  position: relative; width: 42px; height: 24px; border-radius: 999px;
+  background: var(--border-strong); transition: background 0.2s;
+}
+.look-knob {
+  position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--surface); color: var(--muted);
+  display: grid; place-items: center; transition: left 0.2s;
+}
+.look-knob svg { width: 11px; height: 11px; }
+.look-switch[aria-checked="true"] .look-track { background: var(--accent); }
+.look-switch[aria-checked="true"] .look-knob { left: 21px; color: var(--accent); }
+@media (max-width: 760px) { .look-label { display: none; } .look-switch { padding: 0 4px; } }
+
+/* ---------- 1. Tokens ---------- */
+html[data-look="doodle"] {
+  --ink: #1b2340;
+  --tomato: #e8472a;
+  --cobalt: #2f5bff;
+  --lemon: #ffe14d;
+  --mint: #20c997;
+  --grid-line: #dbe3f3;
+
+  --accent: #e8472a;
+  --accent-hover: #d43c20;
+  --accent-weak: #ffe14d;
+  --accent-text: #2448e0;
+  --highlight: #2f5bff;
+  --on-accent: #ffffff;
+  --accent-bright: #e8472a;
+
+  --bg: #f3f6fc;
+  --surface: #ffffff;
+  --surface-2: #eef2fb;
+  --border: #c9d3ea;
+  --border-strong: #1b2340;
+  --text: #1b2340;
+  --muted: #4c5677;
+  --subtle: #6b7493;
+
+  --success: #0b7d5c;
+  --success-weak: #d4f5e9;
+  --danger: #c4321b;
+  --danger-weak: #ffe1da;
+  --warn: #8a5a00;
+  --warn-weak: #fff1c2;
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 20px;
+  --shadow: none;
+  --shadow-lg: 6px 6px 0 #1b2340;
+
+  --font: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Bricolage Grotesque", "Arial Rounded MT Bold", system-ui, sans-serif;
+  --font-hand: "Gochi Hand", "Comic Sans MS", cursive;
+  color-scheme: light;
+}
+
+/* ---------- 2. Notebook touches ---------- */
+/* Graph paper */
+html[data-look="doodle"] body {
+  font-size: 15.5px;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Sidebar with a red margin line, like a real notebook */
+html[data-look="doodle"] .sidebar { border-right: 2px solid var(--tomato); }
+html[data-look="doodle"] .sidebar-logo { font-family: var(--font-serif); font-weight: 800; font-size: 17px; }
+html[data-look="doodle"] .nav a { color: var(--ink); font-weight: 700; border-radius: 12px; }
+html[data-look="doodle"] .nav a:hover { background: color-mix(in srgb, var(--lemon) 45%, transparent); }
+html[data-look="doodle"] .nav a[aria-current="page"] {
+  background: var(--lemon); color: var(--ink);
+  transform: rotate(-1.5deg); box-shadow: 2px 2px 0 var(--ink);
+}
+html[data-look="doodle"] .sidebar-foot { font-family: var(--font-hand); font-size: 16px; line-height: 1.25; }
+
+/* Top bar */
+html[data-look="doodle"] .topbar {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border-bottom: 2px solid var(--ink);
+}
+html[data-look="doodle"] .topbar-title { font-family: var(--font-serif); font-weight: 800; font-size: 17px; }
+html[data-look="doodle"] .avatar { background: var(--mint); color: var(--ink); border: 2px solid var(--ink); }
+html[data-look="doodle"] .look-switch { border: 2px solid var(--ink); font-weight: 700; }
+html[data-look="doodle"] .select { border-width: 2px; font-weight: 700; }
+
+/* Headings: chunky, with a marker underline on the greeting */
+html[data-look="doodle"] .page-title,
+html[data-look="doodle"] .empty h2 { font-weight: 800; letter-spacing: -0.025em; }
+html[data-look="doodle"] .page-title { font-size: clamp(28px, 4vw, 38px); }
+html[data-look="doodle"] #greeting {
+  text-decoration: underline wavy var(--tomato) 3px;
+  text-underline-offset: 10px; text-decoration-skip-ink: none;
+}
+html[data-look="doodle"] .page-head p { font-family: var(--font-hand); font-size: 20px; color: var(--tomato); margin-top: 10px; }
+html[data-look="doodle"] .card-head h3 { font-family: var(--font-serif); font-weight: 800; font-size: 19px; }
+
+/* Cards: ink outline instead of a soft border */
+html[data-look="doodle"] .card { border: 2px solid var(--ink); }
+html[data-look="doodle"] .card-head { border-bottom-style: dashed; }
+
+/* Home stats look like notes taped into the book */
+html[data-look="doodle"] .stats { gap: 22px; }
+html[data-look="doodle"] .stat { position: relative; border-radius: 6px; padding-top: 22px; }
+html[data-look="doodle"] .stat::before {
+  content: ""; position: absolute; top: -11px; left: 50%;
+  width: 70px; height: 22px; margin-left: -35px;
+  background: color-mix(in srgb, var(--lemon) 80%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--ink) 25%, transparent);
+  transform: rotate(-3deg);
+}
+html[data-look="doodle"] .stat:nth-child(2) { transform: rotate(0.8deg); }
+html[data-look="doodle"] .stat:nth-child(2)::before { background: color-mix(in srgb, var(--mint) 55%, transparent); transform: rotate(4deg); }
+html[data-look="doodle"] .stat:nth-child(3) { transform: rotate(-0.7deg); }
+html[data-look="doodle"] .stat:nth-child(3)::before { background: color-mix(in srgb, var(--tomato) 40%, transparent); }
+html[data-look="doodle"] .stat-label { text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; font-weight: 700; }
+html[data-look="doodle"] .stat-value { font-family: var(--font-serif); font-weight: 800; font-size: 42px; }
+html[data-look="doodle"] .stat .muted.small { font-family: var(--font-hand); font-size: 17px; color: var(--cobalt); }
+
+/* Progress bars: striped marker fill */
+html[data-look="doodle"] .progress { height: 14px; border: 2px solid var(--ink); background: var(--surface); }
+html[data-look="doodle"] .progress > span {
+  background: repeating-linear-gradient(-45deg, var(--mint) 0 8px, color-mix(in srgb, var(--mint) 70%, #fff) 8px 16px);
+}
+
+/* Charts on Home: hand-written labels */
+html[data-look="doodle"] .chart-body .fig text { font-family: var(--font-hand); font-size: 13px; }
+
+/* Today's plan: big tick boxes, done tasks crossed out in red */
+html[data-look="doodle"] .task-list input { width: 20px; height: 20px; accent-color: var(--tomato); }
+html[data-look="doodle"] .task-list li + li { border-top: 1.5px dashed var(--grid-line); }
+html[data-look="doodle"] .task-list li.done label {
+  text-decoration-color: var(--tomato); text-decoration-thickness: 3px;
+}
+html[data-look="doodle"] .task-meta { font-family: var(--font-hand); font-size: 16px; color: var(--cobalt); }
+html[data-look="doodle"] .recent-list li + li { border-top: 1.5px dashed var(--grid-line); }
+html[data-look="doodle"] .recent-list .q { font-weight: 700; }
+
+/* Buttons: ink outline and a hard shadow that presses in */
+html[data-look="doodle"] .btn { border-width: 2px; font-weight: 700; }
+html[data-look="doodle"] .btn:not(.btn-ghost) { border-color: var(--ink); }
+html[data-look="doodle"] .btn-primary { box-shadow: 3px 3px 0 var(--ink); transition: transform 0.12s, box-shadow 0.12s, background 0.15s; }
+html[data-look="doodle"] .btn-primary:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+html[data-look="doodle"] .btn-primary:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+html[data-look="doodle"] .suggestion { border: 2px solid var(--ink); color: var(--ink); background: var(--surface); }
+html[data-look="doodle"] .suggestion:hover { background: var(--lemon); }
+
+/* Question boxes */
+html[data-look="doodle"] .quick-ask,
+html[data-look="doodle"] .composer {
+  border: 2.5px solid var(--ink); border-radius: 18px;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+html[data-look="doodle"] .composer:focus-within,
+html[data-look="doodle"] .quick-ask:focus-within { border-color: var(--ink); box-shadow: 4px 4px 0 var(--cobalt); }
+
+/* Mode switch (Normal / Socratic) as an ink pill */
+html[data-look="doodle"] .segmented { border: 2px solid var(--ink); border-radius: 999px; background: var(--surface); }
+html[data-look="doodle"] .segmented button { border-radius: 999px; font-weight: 700; color: var(--ink); }
+html[data-look="doodle"] .segmented button[aria-pressed="true"],
+html[data-look="doodle"] .segmented button[aria-selected="true"] { background: var(--cobalt); color: #fff; box-shadow: none; }
+html[data-look="doodle"] .ask-toolbar { border-bottom: 2px dashed var(--ink); }
+
+/* Chat: your messages on yellow sticky notes, answers on taped-in pages
+   with the notebook logo beside them */
+html[data-look="doodle"] .msg-user .bubble {
+  background: var(--lemon); border: 2px solid var(--ink);
+  border-radius: 18px 18px 4px 18px; font-weight: 700; transform: rotate(0.5deg);
+}
+html[data-look="doodle"] .msg-ai {
+  position: relative; margin-left: 52px;
+  background: var(--surface); border: 2px solid var(--ink);
+  border-radius: 4px 18px 18px 18px; padding: 14px 18px;
+}
+html[data-look="doodle"] .msg-ai::before {
+  content: ""; position: absolute; left: -52px; top: 0;
+  width: 40px; height: 40px;
+  background: url("logo.svg") center / contain no-repeat;
+}
+html[data-look="doodle"] .msg-ai .msg-meta .by { font-family: var(--font-hand); font-size: 15px; color: var(--cobalt); }
+html[data-look="doodle"] .prose strong { background: linear-gradient(transparent 60%, color-mix(in srgb, var(--lemon) 85%, transparent) 60%); }
+html[data-look="doodle"] .prose th { color: var(--ink); background: var(--lemon); }
+html[data-look="doodle"] .prose th,
+html[data-look="doodle"] .prose td { border-color: var(--ink); }
+html[data-look="doodle"] .hint-msg { border-left: 3px dashed var(--tomato); }
+html[data-look="doodle"] .hint-msg .hint-title { font-family: var(--font-hand); font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--tomato); }
+html[data-look="doodle"] .badge { border: 1.5px solid var(--ink); color: var(--ink); font-weight: 700; }
+html[data-look="doodle"] .badge-success { border: 2px solid var(--mint); color: var(--success); background: var(--surface); transform: rotate(-2deg); }
+html[data-look="doodle"] .composer-wrap { background: linear-gradient(to top, var(--bg) 80%, transparent); }
+
+/* Menus and dialogs */
+html[data-look="doodle"] .popover,
+html[data-look="doodle"] .dialog { border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); }
+html[data-look="doodle"] .toast { background: var(--ink); color: #fff; }
+
+/* Phones: bottom tab bar gets the same red margin line */
+@media (max-width: 760px) {
+  html[data-look="doodle"] .sidebar { border-right: 0; border-top: 2px solid var(--tomato); }
+  html[data-look="doodle"] .nav a[aria-current="page"] { transform: none; box-shadow: none; }
+  html[data-look="doodle"] .msg-ai { margin-left: 0; margin-top: 30px; }
+  html[data-look="doodle"] .msg-ai::before { left: 0; top: -34px; width: 30px; height: 30px; }
+  html[data-look="doodle"] .stat:nth-child(n) { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-look="doodle"] .btn-primary { transition: none; }
+}
