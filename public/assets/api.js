@@ -194,6 +194,42 @@ export async function deleteDeck(id) {
   return (await call(`/study/decks/${encodeURIComponent(id)}`, { method: "DELETE" })).json();
 }
 
+/* ---------- Classes (backend/classes.py) ---------- */
+
+// Student
+export async function myClasses() {
+  return (await (await call("/classes/mine/list")).json()).classes;
+}
+export async function joinClass(code) {
+  return (await (await call("/classes/join", { method: "POST", body: { code } })).json()).classes;
+}
+export async function leaveClass(id) {
+  return (await (await call(`/classes/mine/${id}`, { method: "DELETE" })).json()).classes;
+}
+
+// Teacher
+export async function teacherClasses() {
+  return (await (await call("/classes")).json()).classes;
+}
+export async function createClass(name) {
+  return (await call("/classes", { method: "POST", body: { name } })).json();
+}
+export async function classDetails(id) {
+  return (await call(`/classes/${id}`)).json();
+}
+export async function setClassHintMode(id, hintMode) {
+  return (await call(`/classes/${id}/mode`, { method: "POST", body: { hint_mode: hintMode } })).json();
+}
+export async function newClassCode(id) {
+  return (await call(`/classes/${id}/code`, { method: "POST" })).json();
+}
+export async function removeFromClass(id, studentId) {
+  return (await call(`/classes/${id}/students/${studentId}`, { method: "DELETE" })).json();
+}
+export async function deleteClass(id) {
+  return (await call(`/classes/${id}`, { method: "DELETE" })).json();
+}
+
 /* ---------- Syllabus files ---------- */
 
 // Reads a File from the file picker as base64 text, the form the backend expects.

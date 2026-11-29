@@ -16,6 +16,8 @@ The project runs on FastAPI (Python) + plain HTML/JS, hosted on Render with a Ne
 - ✅ **7. Generated flashcards and quizzes:** `/generate` makes a quiz or a deck from any topic or uploaded file as JSON, validated and retried once. Quiz questions with a checkable answer are verified with SymPy; ones the solver disagrees with are dropped. Decks are saved per account.
 - ✅ **8. Roadmap builder:** template + exam date → week-by-week plan with ticks and progress (shown to parents).
 - ✅ **Parental controls:** parent dashboard, one-time link codes, server-enforced hint mode.
+- ✅ **Teacher view:** teacher accounts, classes with join codes, class dashboard (per-student progress, hard quiz topics), class-wide hint mode (`classes.py`, `teacher.html`).
+- ✅ **Richer answers:** K-maps and quantum circuit diagrams drawn from the exact tools, exam-style answers (step by step, 2-mark, 10-mark), photos of handwritten questions (Gemini only).
 - ✅ **Hosting and security:** Render + Neon, rate limits, CSP and security headers.
 
 ## Next

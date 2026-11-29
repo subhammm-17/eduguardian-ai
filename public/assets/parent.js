@@ -2,8 +2,8 @@
 // A parent links a child with a one-time code, sees their progress,
 // and chooses how the AI answers them. All of it lives in backend/family.py
 // (the plan, quiz and flashcard numbers come from backend/study.py).
-import * as api from "./api.js?v=17";
-import { barChart, wireCharts } from "./figures.js?v=17";
+import * as api from "./api.js?v=18";
+import { barChart, wireCharts } from "./figures.js?v=18";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -148,7 +148,7 @@ async function openChild(id) {
 function init() {
   if (!api.getToken()) return backToLogin();
   const user = api.getUser();
-  if (user?.role !== "parent") return location.replace("/app.html");
+  if (user?.role !== "parent") return location.replace(user?.role === "teacher" ? "/teacher.html" : "/app.html");
   $("#parent-name").textContent = user.name;
 
   $("#logout").addEventListener("click", async () => {

@@ -407,3 +407,90 @@ export function wireCharts(root) {
     chart.addEventListener("pointerleave", clear);
   });
 }
+
+/* ---------- Drawn from answer checks (backend/verify.py) ---------- */
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// Splits sorted positions into runs of neighbours. On a K-map the edges touch,
+// so [0, 3] on a 4-wide map is one group that wraps around: two runs [0] and [3].
+function runs(list) {
+  const out = [];
+  for (const v of [...list].sort((a, b) => a - b)) {
+    const last = out.at(-1);
+    if (last && v === last.at(-1) + 1) last.push(v);
+    else out.push([v]);
+  }
+  return out;
+}
+
+// A Karnaugh map with the groups of the simplest form circled in different colours.
+// data = { row_vars, col_vars, rows, cols, grid, groups: [{ term, cells: [[r, c], …] }] }
+export function kmapSvg(data) {
+  if (!data || !Array.isArray(data.grid)) return "";
+  const c = 50, x0 = 70, y0 = 50;
+  const w = x0 + data.cols.length * c + 20;
+  const h = y0 + data.rows.length * c + 16;
+  let body = `<text class="ink" x="${x0 - 12}" y="${y0 - 24}" text-anchor="end">${esc(data.row_vars)}\\${esc(data.col_vars)}</text>`;
+  data.cols.forEach((col, j) => (body += `<text x="${x0 + j * c + c / 2}" y="${y0 - 10}" text-anchor="middle">${esc(col)}</text>`));
+  data.rows.forEach((row, i) => {
+    body += `<text x="${x0 - 10}" y="${y0 + i * c + c / 2 + 4}" text-anchor="end">${esc(row)}</text>`;
+    data.cols.forEach((_, j) => {
+      const v = data.grid[i][j];
+      body += `<rect class="box" x="${x0 + j * c}" y="${y0 + i * c}" width="${c}" height="${c}"/>
+        <text class="${v ? "ink big" : "big"}" x="${x0 + j * c + c / 2}" y="${y0 + i * c + c / 2 + 5}" text-anchor="middle">${v}</text>`;
+    });
+  });
+  // One rounded box per group (two or four when it wraps around an edge)
+  data.groups.forEach((g, k) => {
+    const rowsIn = runs([...new Set(g.cells.map((p) => p[0]))]);
+    const colsIn = runs([...new Set(g.cells.map((p) => p[1]))]);
+    const inset = 4 + (k % 4) * 3;
+    for (const rr of rowsIn) for (const cc of colsIn) {
+      body += `<rect class="kgroup kgroup-${k % 4}" x="${x0 + cc[0] * c + inset}" y="${y0 + rr[0] * c + inset}"
+        width="${cc.length * c - inset * 2}" height="${rr.length * c - inset * 2}" rx="12"/>`;
+    }
+  });
+  const legend = data.groups.map((g, k) =>
+    `<span class="kmap-key"><i class="kswatch kgroup-${k % 4}"></i>${esc(g.term)}</span>`).join("");
+  return svg(w, h, body, "Karnaugh map") +
+    (legend ? `<div class="kmap-legend">Groups: ${legend}</div>` : "");
+}
+
+// A quantum circuit: one line per qubit, gates left to right.
+// data = { qubits: 2, gates: [{ name: "H", qubits: [0], arg: null }, { name: "CNOT", qubits: [0, 1] }] }
+export function quantumCircuitSvg(data) {
+  if (!data || !data.qubits) return "";
+  const gates = data.gates.filter((g) => g.name !== "BARRIER");
+  const step = 56, x0 = 64, top = 30, gap = 50;
+  const w = x0 + Math.max(1, gates.length) * step + 30;
+  const h = top + (data.qubits - 1) * gap + 34;
+  const y = (q) => top + q * gap;
+  let body = "";
+  for (let q = 0; q < data.qubits; q++) {
+    body += `<text class="ink" x="8" y="${y(q) + 4}">q${q} |0⟩</text>
+      <line class="wire" x1="${x0 - 8}" y1="${y(q)}" x2="${w - 14}" y2="${y(q)}"/>`;
+  }
+  gates.forEach((g, i) => {
+    const x = x0 + i * step + step / 2;
+    const [a, b] = g.qubits;
+    const name = esc(g.name);
+    if (["CNOT", "CX", "CZ", "SWAP"].includes(g.name)) {
+      body += `<line class="gate-line" x1="${x}" y1="${y(a)}" x2="${x}" y2="${y(b)}"/>`;
+      if (g.name === "SWAP") {
+        for (const q of [a, b]) body += `<path class="gate-line" d="M${x - 7},${y(q) - 7}L${x + 7},${y(q) + 7}M${x + 7},${y(q) - 7}L${x - 7},${y(q) + 7}"/>`;
+      } else {
+        body += `<circle class="dot" cx="${x}" cy="${y(a)}" r="5"/>`;
+        body += g.name === "CZ"
+          ? `<circle class="dot" cx="${x}" cy="${y(b)}" r="5"/>`
+          : `<circle class="qtarget" cx="${x}" cy="${y(b)}" r="11"/><path class="gate-line" d="M${x - 11},${y(b)}H${x + 11}M${x},${y(b) - 11}V${y(b) + 11}"/>`;
+      }
+    } else {
+      const label = g.name === "MEASURE" ? "M" : name;
+      body += `<rect class="gate" x="${x - 17}" y="${y(a) - 15}" width="34" height="30" rx="5"/>
+        <text class="ink" x="${x}" y="${y(a) + 4}" text-anchor="middle">${label}</text>`;
+      if (g.arg) body += `<text class="small-t" x="${x}" y="${y(a) + 27}" text-anchor="middle">${esc(g.arg)}</text>`;
+    }
+  });
+  return svg(w, h, body, "Quantum circuit");
+}

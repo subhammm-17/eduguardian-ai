@@ -1,3 +1,5 @@
+import base64
+import binascii
 import concurrent.futures
 import json
 import os
@@ -23,6 +25,7 @@ from google import genai
 from google.genai import types
 
 from auth import current_user, init_db, router as auth_router
+from classes import init_classes_db, router as classes_router
 from chats import history_for, init_chats_db, new_chat, router as chats_router, save_message, usable_chat
 from family import answer_mode_for, init_family_db, log_activity, router as family_router
 from notes import best_excerpt, notes_rules
@@ -56,6 +59,8 @@ app.include_router(syllabus_router)  # adds /syllabus (upload, list and delete n
 init_syllabus_db()
 app.include_router(family_router)  # adds /family (parent links, parent dashboard, answer mode)
 init_family_db()
+app.include_router(classes_router)  # adds /classes (teacher classes, join codes, class dashboard)
+init_classes_db()
 app.include_router(chats_router)  # adds /chats (chat history)
 init_chats_db()
 app.include_router(study_router)  # adds /study (today's plan, roadmap, quiz scores, flashcard reviews)
@@ -135,6 +140,58 @@ CHECK_RULES = {
         "Leave the block out when there is no circuit."
     ),
 }
+
+# Exam-style answers (the "Answer style" menu on the Ask page). Only in Normal mode.
+STYLE_RULES = {
+    "standard": "",
+    "steps": (
+        "Answer style: STEP BY STEP. Number every step (Step 1, Step 2, ...). In each step write what you do "
+        "and why in one short sentence, then the working. End with the final answer on its own line."
+    ),
+    "2mark": (
+        "Answer style: a 2-MARK EXAM ANSWER. Be short, as a student would write in an exam for 2 marks: "
+        "a one or two sentence definition or the key formula, and the result. At most about 60 words. "
+        "No long explanation, no extra examples."
+    ),
+    "10mark": (
+        "Answer style: a 10-MARK EXAM ANSWER, as a student would write for full marks in a university exam. "
+        "Use these headings: Introduction (definition), Explanation (key points or derivation, step by step), "
+        "Diagram or table (a Markdown table, a logic block or a Mermaid flowchart, when it helps), "
+        "Worked example, Advantages / applications (if they fit the topic), and Conclusion. "
+        "Use bullet points and bold keywords that an examiner looks for."
+    ),
+}
+STYLE_NAMES = {"steps": "Step by step", "2mark": "2-mark answer", "10mark": "10-mark answer"}
+
+# A photo of the question (Ask page, camera button). Only Gemini reads photos.
+PHOTO_RULES = (
+    "The student attached a photo of the question (it may be handwritten or printed). "
+    "First write the question you read in the photo, in one or two lines, starting with 'Question in your photo:'. "
+    "If part of it is unclear, say which part and give your best reading. Then answer it."
+)
+PHOTO_TYPES = {"image/png": b"\x89PNG", "image/jpeg": b"\xff\xd8\xff", "image/webp": b"RIFF"}
+MAX_PHOTO_BYTES = 5 * 1024 * 1024  # 5 MB (the page shrinks big photos before sending)
+
+
+class Photo(BaseModel):
+    mime: Literal["image/png", "image/jpeg", "image/webp"]
+    data: str = Field(max_length=7_000_000)  # base64 text of the picture
+
+
+def read_photo(photo):
+    """Checks a photo and returns (bytes, mime type), or raises a clear error."""
+    if photo is None:
+        return None
+    try:
+        raw = base64.b64decode(photo.data, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="That photo couldn't be read. Please try another one.")
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=413, detail="That photo is too big (more than 5 MB).")
+    if not raw.startswith(PHOTO_TYPES[photo.mime]):
+        raise HTTPException(status_code=400, detail="Please send a PNG, JPEG or WebP photo.")
+    return raw, photo.mime
+
 
 # Socratic mode: guide the student with questions instead of giving the answer away
 SOCRATIC_RULES = (
@@ -217,6 +274,8 @@ class AskRequest(BaseModel):
     history: list[Turn] = Field(default=[], max_length=20)  # only used when there is no saved chat yet
     chat_id: Optional[int] = None  # the saved chat this question continues (see chats.py)
     file_id: Optional[int] = None  # answer from this uploaded syllabus file (see notes.py)
+    style: Literal["standard", "steps", "2mark", "10mark"] = "standard"  # exam-style answers
+    image: Optional[Photo] = None  # a photo of the question
 
 
 class HintRequest(BaseModel):
@@ -246,7 +305,7 @@ def count_ai_call(user):
     ASK_PER_DAY.hit(user["id"])
 
 
-def build_prompt(subject, question, mode="normal", history=(), extra="", guided=False):
+def build_prompt(subject, question, mode="normal", history=(), extra="", guided=False, style="standard", photo=False):
     """Puts together everything the model needs: the subject's instruction,
     Socratic rules (if on), hint-mode rules (if a parent turned them on),
     the last few messages, then the new question."""
@@ -255,6 +314,10 @@ def build_prompt(subject, question, mode="normal", history=(), extra="", guided=
         parts.append(SOCRATIC_RULES)
     elif not guided:
         parts.append(CHECK_RULES[subject])
+        if STYLE_RULES.get(style):
+            parts.append(STYLE_RULES[style])
+    if photo:
+        parts.append(PHOTO_RULES)
     if guided:
         parts.append(GUIDED_RULES)
     if extra:
@@ -312,15 +375,18 @@ def prepare(req, user):
         history = history_for(chat_id, MAX_HISTORY)
     else:
         history = [("user" if t.role == "user" else "ai", t.content) for t in req.history]
-    log_activity(user, "question", req.subject, mode, req.question)
-    prompt = build_prompt(req.subject, req.question, req.mode, history, extra=notes, guided=guided)
+    log_activity(user, "question", req.subject, mode, ("[photo] " if req.image else "") + req.question)
+    prompt = build_prompt(req.subject, req.question, req.mode, history, extra=notes, guided=guided,
+                          style=req.style, photo=req.image is not None)
     return prompt, chat_id, mode
 
 
 def save_question(user, req, chat_id):
     """Saves the question in the chat (starting a new chat if needed) and returns the chat id."""
-    chat_id = chat_id or new_chat(user, req.subject, req.question, req.file_id)
-    save_message(chat_id, "user", req.question)
+    # A photo is not kept (it can be large and private); the chat notes that there was one
+    text = ("📷 " if getattr(req, "image", None) else "") + req.question
+    chat_id = chat_id or new_chat(user, req.subject, text, req.file_id)
+    save_message(chat_id, "user", text)
     return chat_id
 
 
@@ -348,11 +414,12 @@ def health():
 def ask(req: AskRequest, user=Depends(current_user)):
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="The server has no GEMINI_API_KEY yet (backend/.env, or the host's Environment settings).")
+    photo = read_photo(req.image)
     prompt, chat_id, mode = prepare(req, user)
 
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(model=req.model, contents=prompt)
+        response = client.models.generate_content(model=req.model, contents=gemini_input(prompt, photo))
     except Exception as e:
         # Never log or return the key itself
         raise HTTPException(status_code=502, detail=f"Model error: {scrub(e)[:300]}")
@@ -367,6 +434,14 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_WAIT_SECONDS = 40
 # Runs the Gemini call in the background so we can stop waiting for it
 EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+
+
+def gemini_input(prompt, photo):
+    """What Gemini reads: the prompt, plus the photo when there is one."""
+    if not photo:
+        return prompt
+    data, mime = photo
+    return [prompt, types.Part.from_bytes(data=data, mime_type=mime)]
 
 
 def start_gemini(api_key, model, prompt):
@@ -421,18 +496,23 @@ def start_groq(api_key, model, prompt):
     return next(rest, ""), rest
 
 
-def start_answer(req, prompt):
+def start_answer(req, prompt, photo=None):
     """Starts an answer with the main provider and switches to the other one
-    if it fails or is too slow. Returns (first_text, rest_of_texts, model_that_answered)."""
-    gemini = ("Gemini", GEMINI_API_KEY, req.model, start_gemini)
-    groq = ("Groq", GROQ_API_KEY, req.backup_model, start_groq)
+    if it fails or is too slow. Returns (first_text, rest_of_texts, model_that_answered).
+    With a photo only Gemini is used, because our Groq models can't read pictures."""
+    gemini = ("Gemini", GEMINI_API_KEY, req.model, start_gemini, gemini_input(prompt, photo))
+    groq = ("Groq", GROQ_API_KEY, req.backup_model, start_groq, prompt)
     main, backup = (groq, gemini) if req.primary == "groq" else (gemini, groq)
+    if photo:
+        if not GEMINI_API_KEY:
+            raise HTTPException(status_code=503, detail="Photos need the Gemini key, and the server doesn't have one.")
+        main, backup = gemini, None
 
-    name, key, model, starter = main
+    name, key, model, starter, given = main
     try:
         if not key:
             raise RuntimeError(f"no {name.upper()}_API_KEY in backend/.env")
-        first, rest = EXECUTOR.submit(starter, key, model, prompt).result(timeout=GEMINI_WAIT_SECONDS)
+        first, rest = EXECUTOR.submit(starter, key, model, given).result(timeout=GEMINI_WAIT_SECONDS)
         return first, rest, model
     except Exception as e:
         # Never log or return the keys themselves
@@ -441,12 +521,12 @@ def start_answer(req, prompt):
         else:
             reason = scrub(e)[:300]
 
-    b_name, b_key, b_model, b_starter = backup
-    if not b_key:
+    if backup is None or not backup[1]:
         raise HTTPException(status_code=502, detail=f"Model error: {reason}")
+    b_name, b_key, b_model, b_starter, b_given = backup
     print(f"[answer] {model} failed ({reason[:80]}), using backup {b_model}", flush=True)
     try:
-        first, rest = b_starter(b_key, b_model, prompt)
+        first, rest = b_starter(b_key, b_model, b_given)
     except Exception as e2:
         raise HTTPException(status_code=502, detail=f"Main model: {reason} | Backup model: {scrub(e2)[:300]}")
     return first, rest, b_model
@@ -459,10 +539,11 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
     The question and the answer are saved in the student's chat history (chats.py)."""
     if not GEMINI_API_KEY and not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail="The server has no API keys yet (backend/.env, or the host's Environment settings).")
+    photo = read_photo(req.image)
     prompt, chat_id, mode = prepare(req, user)
 
     start = time.time()
-    first, rest, answered_by = start_answer(req, prompt)
+    first, rest, answered_by = start_answer(req, prompt, photo)
     first_wait = time.time() - start
     # Saved only once the model has started answering, so failed questions don't fill the history
     chat_id = save_question(user, req, chat_id)

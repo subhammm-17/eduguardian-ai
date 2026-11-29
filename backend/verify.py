@@ -339,6 +339,48 @@ def _logic_tex(expr):
     return text
 
 
+def _term_text(term):
+    """One product term the way students write it: A·¬B·C -> AB'C."""
+    if term == sp.true:
+        return "1"
+    parts = term.args if isinstance(term, sp.And) else [term]
+    return "".join(f"{p.args[0]}'" if isinstance(p, sp.Not) else str(p) for p in parts)
+
+
+GRAY = {1: ["0", "1"], 2: ["00", "01", "11", "10"]}
+
+
+def _kmap(simplest, inputs):
+    """A Karnaugh map for 2 to 4 inputs: the grid of outputs (rows and columns in Gray-code order,
+    so neighbouring cells differ in one input) and, for each term of the simplest form,
+    the cells it covers. The website draws it (kmapSvg in figures.js)."""
+    n = len(inputs)
+    if not 2 <= n <= 4:
+        return None
+    row_n = n // 2          # 2 inputs: 1 row input, 3: 1, 4: 2
+    col_n = n - row_n
+    rows, cols = GRAY[row_n], GRAY[col_n]
+
+    def cells_where(expr):
+        out = []
+        for r, rbits in enumerate(rows):
+            for c, cbits in enumerate(cols):
+                values = dict(zip(inputs, [b == "1" for b in rbits + cbits]))
+                if expr.subs(values) == sp.true:
+                    out.append([r, c])
+        return out
+
+    ones = cells_where(simplest)
+    grid = [[1 if [r, c] in ones else 0 for c in range(len(cols))] for r in range(len(rows))]
+    terms = list(simplest.args) if isinstance(simplest, sp.Or) else [simplest] if simplest != sp.false else []
+    groups = [{"term": _term_text(t), "cells": cells_where(t)} for t in terms][:8]
+    return {
+        "row_vars": "".join(str(v) for v in inputs[:row_n]),
+        "col_vars": "".join(str(v) for v in inputs[row_n:]),
+        "rows": rows, "cols": cols, "grid": grid, "groups": groups,
+    }
+
+
 def check_logic(fields, question):
     problem = fields.get("simplify") or fields.get("expression") or fields.get("truth table")
     if not problem:
@@ -369,6 +411,7 @@ def check_logic(fields, question):
         "task": f"Truth table of `{problem.strip()[:80]}`",
         "result": f"Simplest form: **Y = {_logic_tex(simplest)}**",
         "table": table,
+        "kmap": _kmap(simplest, inputs),
         "ok": ok,
     }
 
@@ -414,7 +457,8 @@ def _apply_controlled(state, gate, control, target, n):
 
 def simulate(circuit):
     """Runs a circuit like "H 0; CNOT 0 1" from |00…0⟩. Qubit 0 is the leftmost bit.
-    Returns (number of qubits, {bitstring: probability}) or None if we can't read it."""
+    Returns (number of qubits, {bitstring: probability}, gates) or None if we can't read it.
+    gates is a list like [{"name": "H", "qubits": [0], "arg": None}], used to draw the circuit."""
     steps = [s.strip() for s in re.split(r"[;\n]|,(?=\s*[A-Za-z])", circuit) if s.strip()]
     if not steps or len(steps) > 60:
         return None
@@ -453,7 +497,8 @@ def simulate(circuit):
         else:
             return None
     probs = np.abs(state) ** 2
-    return n, {format(i, f"0{n}b"): float(p) for i, p in enumerate(probs) if p > 1e-9}
+    gates = [{"name": name, "qubits": qs, "arg": (arg or "").strip()[:20] or None} for name, arg, qs in parsed]
+    return n, {format(i, f"0{n}b"): float(p) for i, p in enumerate(probs) if p > 1e-9}, gates
 
 
 def check_quantum(fields, question):
@@ -463,7 +508,7 @@ def check_quantum(fields, question):
     ran = simulate(circuit)
     if ran is None:
         return None
-    n, probs = ran
+    n, probs, gates = ran
     table = "| Outcome | Probability |\n|---|---|\n" + "\n".join(
         f"| \\|{bits}⟩ | {p:.3f} |" for bits, p in sorted(probs.items()))
     said = fields.get("answer", "")
@@ -482,6 +527,7 @@ def check_quantum(fields, question):
         "task": f"Simulate `{circuit.strip()[:80]}` on {n} qubit{'s' if n > 1 else ''}, starting from |{'0' * n}⟩",
         "result": "Measurement probabilities from our simulator:",
         "table": table,
+        "circuit": {"qubits": n, "gates": gates},
         "ok": ok,
     }
 

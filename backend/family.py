@@ -98,12 +98,18 @@ def init_family_db():
 # ---------- Used by main.py on every question ----------
 def answer_mode_for(user):
     """The answer mode parents chose for this student: "hints", "direct", or None (no parent).
-    If two parents disagree, the stricter one ("hints") wins."""
+    If two parents disagree, the stricter one ("hints") wins.
+    A teacher who turned on hint mode for one of the student's classes counts as "hints" too (classes.py)."""
     if user.get("role") != "student":
         return None
     with _db() as conn:
         modes = {r["answer_mode"] for r in conn.execute(
             "SELECT answer_mode FROM parent_links WHERE student_id = ?", (user["id"],))}
+        class_hints = conn.execute(
+            """SELECT 1 FROM class_members JOIN classes ON classes.id = class_members.class_id
+               WHERE class_members.student_id = ? AND classes.hint_mode = 1""", (user["id"],)).fetchone()
+    if class_hints:
+        return "hints"
     if not modes:
         return None
     return "hints" if "hints" in modes else "direct"
@@ -188,7 +194,12 @@ def my_family(user=Depends(current_user)):
             """SELECT users.name FROM parent_links JOIN users ON users.id = parent_links.parent_id
                WHERE parent_links.student_id = ? ORDER BY parent_links.created_at""",
             (user["id"],)).fetchall()
-    return {"role": "student", "answer_mode": answer_mode_for(user), "parents": [p["name"] for p in parents]}
+        classes = conn.execute(
+            """SELECT classes.name, classes.hint_mode FROM class_members
+               JOIN classes ON classes.id = class_members.class_id WHERE class_members.student_id = ?""",
+            (user["id"],)).fetchall()
+    return {"role": "student", "answer_mode": answer_mode_for(user), "parents": [p["name"] for p in parents],
+            "classes": [{"name": c["name"], "hint_mode": bool(c["hint_mode"])} for c in classes]}
 
 
 @router.post("/code")

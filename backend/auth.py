@@ -126,7 +126,7 @@ class SignupRequest(BaseModel):
     name: str = Field(max_length=80)
     email: str = Field(max_length=254)
     password: str = Field(max_length=MAX_PASSWORD_LENGTH)
-    role: Literal["student", "parent"] = "student"
+    role: Literal["student", "parent", "teacher"] = "student"
 
 
 class LoginRequest(BaseModel):

@@ -12,13 +12,16 @@ Live site (if it is running): https://eduguardian-ai-efw1.onrender.com
 |---|---|
 | **Ask** | Streamed answers with maths (KaTeX), tables, logic-circuit drawings, flowcharts and a 3-D Bloch sphere. Gemini answers first, Groq takes over if Gemini fails. |
 | **Verified answers** | After a Normal answer, an exact tool works the problem out again. Same result: a green **Verified** badge. Different result: a yellow **Check this answer** box with the tool's result. Maths uses SymPy (equations, derivatives, integrals, limits, simplifying), digital logic a truth-table engine, quantum a state-vector simulator. |
-| **Graphs** | Maths answers get an exact graph (roots, derivative, area under a curve). |
+| **Graphs and drawings** | Maths answers get an exact graph (roots, derivative, area under a curve). Digital-logic answers get a **Karnaugh map** with the groups of the simplest form circled. Quantum answers get a **circuit diagram** of the circuit the simulator ran. |
+| **Exam-style answers** | "Answer style" on the Ask page: Standard, Step by step, 2-mark (short) or 10-mark (exam layout with headings). |
+| **Photo of a question** | The camera button on the Ask page: send a photo of a handwritten or printed question (Gemini reads it). On a phone it opens the camera. |
 | **Socratic mode + hints** | Guiding questions instead of answers, and a 3-step hint ladder (nudge, method, first step). |
 | **Syllabus** | Upload PDF or text notes, then "Ask from this file": answers follow your notes and cite pages like [p. 4]. |
 | **Study** | Flashcards with Leitner boxes and keyboard shortcuts. **Make a deck with AI** from any topic or from your notes (saved to your account). **Quizzes are written by the AI for your topic**; maths questions are checked with SymPy and any question the solver disagrees with is thrown away. |
 | **Roadmap** | A week-by-week plan that fits before your exam date, with ticks that count towards progress. |
 | **Home** | Your real numbers only: cards reviewed, quiz scores, roadmap progress, today's plan and recent chats. |
 | **Chat history** | Every question, answer and hint is saved. Open an old chat and keep asking. |
+| **Teachers** | A teacher account makes classes with a join code. Students join from their account menu (**My classes**). The teacher sees each student's weekly questions, hints, quizzes, flashcards and roadmap, the topics the class finds hard, and can turn on **hint mode for the whole class**. Teachers never see chats. |
 | **Parents** | A parent account links to a student with a one-time code, sees progress (never full chats), and can turn on **hint mode**, which the server enforces: the AI then never gives final answers. |
 | **Safety** | Rate limits, security headers with a Content Security Policy, size limits, and API keys that never reach the browser. |
 
@@ -113,7 +116,12 @@ Useful numbers for the report.
 4. Go to **Study → Quiz**, type a topic like `Derivatives`, press **Generate quiz**.
 5. **Study → Flashcards → Make a new deck with AI**, topic `Karnaugh maps`.
 6. **Syllabus**: upload a PDF of your notes, press **Ask from this file**, ask about it.
-7. Account menu (round button, top right) → **Parent link** → make a code. In another browser
+7. Pick **10-mark (exam)** under Answer style and ask `Explain Boolean algebra laws`.
+8. Press the **camera button** next to the question box and choose a photo of a written question, then **Send**.
+9. In a private window, create a **Teacher** account and make a class. As the student, open the account menu →
+   **My classes** and type the code. Back as the teacher, you see the student, and you can tick
+   **Hint mode for the whole class**.
+10. Account menu (round button, top right) → **Parent link** → make a code. In another browser
    (or a private window), create a **Parent** account and type the code. Turn on hint mode and ask
    the same maths question again as the student: now you only get hints.
 
@@ -130,10 +138,12 @@ Useful numbers for the report.
 |---|---|
 | `backend/main.py` | Ask, hints, graphs, answer checking, AI quizzes and decks |
 | `backend/verify.py` | The exact checkers: SymPy, truth tables, quantum simulator |
-| `backend/auth.py`, `family.py` | Accounts, parent links, hint mode |
+| `backend/auth.py`, `family.py`, `classes.py` | Accounts, parent links, teacher classes, hint mode |
 | `backend/chats.py`, `study.py`, `syllabus.py`, `notes.py` | Chat history, study data, uploads, picking the right parts of your notes |
 | `backend/security.py` | Rate limits, security headers, size limits |
 | `public/assets/app.js` | The whole workspace (Home, Ask, Syllabus, Study, Roadmap) |
+| `public/assets/figures.js` | Drawings: K-maps, quantum circuits, Bloch sphere, charts |
+| `public/parent.html`, `teacher.html` | The parent and teacher dashboards |
 
 ## Put it online
 
