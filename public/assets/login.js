@@ -2,8 +2,8 @@
 // Accounts live in the FastAPI backend (backend/auth.py, saved in backend/users.db).
 import { getToken, getUser, signup, login } from "./api.js";
 
-// Students go to the workspace, parents to the parent dashboard
-const homeFor = (user) => (user?.role === "parent" ? "/parent.html" : "/app.html");
+// Students go to the workspace, parents and teachers to their dashboards
+const homeFor = (user) => ({ parent: "/parent.html", teacher: "/teacher.html" })[user?.role] || "/app.html";
 
 (function () {
   // Already signed in? Go straight to the workspace.
@@ -14,7 +14,7 @@ const homeFor = (user) => (user?.role === "parent" ? "/parent.html" : "/app.html
 
   const params = new URLSearchParams(location.search);
   let mode = params.get("mode") === "signup" ? "signup" : "login";
-  let role = params.get("role") === "parent" ? "parent" : "student";
+  let role = ["parent", "teacher"].includes(params.get("role")) ? params.get("role") : "student";
 
   const el = (id) => document.getElementById(id);
   const form = el("auth-form");
@@ -24,7 +24,8 @@ const homeFor = (user) => (user?.role === "parent" ? "/parent.html" : "/app.html
     const signup = mode === "signup";
     el("auth-title").textContent = signup ? "Create your account" : "Sign in";
     el("auth-sub").textContent = signup
-      ? (role === "parent" ? "Create a parent account to follow your child's learning." : "Use your university email to get started.")
+      ? ({ parent: "Create a parent account to follow your child's learning.",
+           teacher: "Create a teacher account to follow your class." })[role] || "Use your university email to get started."
       : "Welcome back. Continue where you left off.";
     el("name-field").hidden = !signup;
     el("role-field").hidden = !signup;

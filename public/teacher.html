@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#241812" />
+  <meta name="color-scheme" content="dark" />
+  <title>Teacher dashboard — EduGuardian AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/styles.css?v=18" />
+  <link rel="stylesheet" href="/assets/app.css?v=18" />
+</head>
+<body>
+  <a href="#view" class="sr-only">Skip to content</a>
+  <div class="main parent-page">
+    <header class="topbar">
+      <a href="/" class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
+        <span>EduGuardian AI</span>
+      </a>
+      <div class="topbar-controls">
+        <span class="small muted parent-who" id="teacher-name"></span>
+        <button type="button" class="btn btn-sm" id="logout">Sign out</button>
+      </div>
+    </header>
+
+    <main id="view" class="view" tabindex="-1">
+      <div class="page-head">
+        <h1 class="page-title">Teacher dashboard</h1>
+        <p class="muted">See how your class is doing, which topics they find hard, and switch on hint mode for homework or tests.</p>
+      </div>
+
+      <!-- Make a class (backend/classes.py) -->
+      <div class="card link-card">
+        <div class="card-head"><h3>Make a class</h3></div>
+        <form class="link-form" id="class-form">
+          <p class="small muted">Give it a name, then share its join code. Students type the code in their account menu
+            (the round button at the top right) under <strong>My classes</strong>.</p>
+          <div class="link-row link-row-wide">
+            <label class="sr-only" for="class-name">Class name</label>
+            <input class="input" id="class-name" placeholder="e.g. CSE 3A · Digital logic" maxlength="80" required />
+            <button class="btn btn-primary" type="submit" id="class-submit">Make class</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="child-tabs" id="class-tabs" role="tablist" aria-label="Your classes"></div>
+      <p class="muted empty-note" id="no-classes" hidden>No class yet. Make one above to get a join code.</p>
+
+      <section id="klass" hidden aria-live="polite">
+        <div class="card mode-card">
+          <div class="card-head">
+            <h3>Join code for <span id="k-name"></span></h3>
+            <span class="badge" id="k-mode-badge"></span>
+          </div>
+          <div class="class-code-row">
+            <strong class="mono family-code-value" id="k-code"></strong>
+            <button type="button" class="btn btn-sm" id="k-copy">Copy code</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="k-new-code">Make a new code</button>
+          </div>
+          <label class="mode-option class-hint">
+            <input type="checkbox" id="k-hint" />
+            <span><strong>Hint mode for the whole class</strong>
+              <span class="small muted">Students get the idea, hints and partial steps, never the final answer. Good for homework and tests.
+                Checked on our server, so students can't switch it off.</span></span>
+          </label>
+        </div>
+
+        <div class="stats">
+          <div class="card stat"><span class="stat-label">Students</span><span class="stat-value" id="k-students">0</span>
+            <span class="muted small" id="k-active"></span></div>
+          <div class="card stat"><span class="stat-label">Questions this week</span><span class="stat-value" id="k-questions">0</span>
+            <span class="muted small">Asked in Ask by the whole class</span></div>
+          <div class="card stat"><span class="stat-label">Class quiz average</span><span class="stat-value" id="k-avg">–</span>
+            <span class="muted small">Last 30 days</span></div>
+        </div>
+
+        <div class="chart-grid">
+          <div class="card">
+            <div class="card-head"><h3>Topics the class finds hard</h3><span class="muted small">Quiz average below 60%</span></div>
+            <ul class="recent-list" id="k-hard"></ul>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Subjects this week</h3></div>
+            <ul class="subject-bars" id="k-subjects"></ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Students</h3><span class="muted small">Teachers never see chats or questions</span></div>
+          <div class="table-scroll">
+            <table class="class-table">
+              <thead><tr>
+                <th scope="col">Student</th><th scope="col">Questions</th><th scope="col">Hints</th>
+                <th scope="col">Quizzes</th><th scope="col">Quiz avg</th><th scope="col">Cards</th>
+                <th scope="col">Roadmap</th><th scope="col">Last active</th><th scope="col"><span class="sr-only">Remove</span></th>
+              </tr></thead>
+              <tbody id="k-table"></tbody>
+            </table>
+          </div>
+          <p class="small muted table-note">Questions, hints, quizzes and cards are for this week.</p>
+        </div>
+
+        <div class="unlink-row">
+          <button type="button" class="btn btn-ghost btn-sm" id="k-delete">Delete this class</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+  <script type="module" src="/assets/teacher.js?v=18"></script>
+</body>
+</html>

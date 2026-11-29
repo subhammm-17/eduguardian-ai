@@ -8,13 +8,13 @@
 // templates, starter flashcard decks and the practice quiz questions).
 // Parental controls: a linked parent can turn on hint mode (checked by the server),
 // and sees this student's plan, roadmap, quizzes and flashcards on the parent dashboard.
-import * as api from "./api.js?v=17";
+import * as api from "./api.js?v=18";
 import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
-} from "./fixtures.js?v=17";
-import { figure, answerFigure, lineChart, barChart, wireCharts } from "./figures.js?v=17";
-import { circuitSvg } from "./circuits.js?v=17";
+} from "./fixtures.js?v=18";
+import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=18";
+import { circuitSvg } from "./circuits.js?v=18";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -669,7 +669,7 @@ function initHome() {
 const MODE_DESC = {
   normal: "Full explanations with worked solutions.",
   socratic: "Guiding questions and hints. The final answer is never given.",
-  guided: "Your parent turned on hint mode: you get the idea, hints and partial steps, and you finish the last step.",
+  guided: "Hint mode is on (set by your parent or teacher): you get the idea, hints and partial steps, and you finish the last step.",
 };
 
 function renderSuggestions() {
@@ -686,6 +686,8 @@ function setMode(mode) {
   $("#hint-lock").hidden = !state.hintLocked;
   $("#mode-desc").textContent = MODE_DESC[guided ? "guided" : mode];
   $("#hints").hidden = mode !== "socratic";
+  // Exam styles only make sense when full answers are allowed
+  $("#style-pick").hidden = mode !== "normal" || state.hintLocked;
   renderSources(); // also sets the question box's placeholder
 }
 
@@ -694,23 +696,76 @@ function resetHints() {
   $$("[data-hint]").forEach((b, i) => (b.disabled = i !== 0));
 }
 
-function userBubble(text) {
+function userBubble(text, photoUrl = "") {
   const el = document.createElement("div");
   el.className = "msg msg-user";
-  el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+  el.innerHTML = `<div class="bubble">${photoUrl ? `<img class="bubble-photo" alt="Your photo" src="${escapeHtml(photoUrl)}" />` : ""}${escapeHtml(text)}</div>`;
   return el;
 }
 
-function addUserMessage(text) {
-  $("#thread").append(userBubble(text));
+function addUserMessage(text, photoUrl = "") {
+  $("#thread").append(userBubble(text, photoUrl));
+}
+
+/* ---------- Ask: a photo of the question ---------- */
+
+// The photo waiting to be sent: { mime, data (base64), url (for the preview) }
+let photo = null;
+const PHOTO_TEXT = "Please solve the question in my photo.";
+
+// Big phone photos are shrunk (longest side 1600 px, JPEG) so they upload quickly
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      resolve({ mime: "image/jpeg", data: dataUrl.split(",")[1], url: dataUrl });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file isn't a picture we can read.")); };
+    img.src = url;
+  });
+}
+
+function showPhoto(p) {
+  photo = p;
+  $("#photo-chip").hidden = !p;
+  $("#photo-thumb").src = p ? p.url : "";
+  $("#photo-btn").classList.toggle("on", Boolean(p));
+}
+
+function initPhoto() {
+  $("#photo-btn").addEventListener("click", () => $("#photo-input").click());
+  $("#photo-remove").addEventListener("click", () => showPhoto(null));
+  $("#photo-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) return toast("That photo is too big (more than 20 MB).", "error");
+    try {
+      showPhoto(await shrinkPhoto(file));
+      $("#question").focus();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 }
 
 function hintHtml(level, text) {
   return `<div class="hint-msg"><div class="hint-title">Hint ${level} · ${HINT_LABELS[level - 1] ?? ""}</div><div class="prose">${rich(text)}</div></div>`;
 }
 
-function metaBadges({ socratic, guided, verified, by, file }) {
+const STYLE_BADGES = { steps: "Step by step", "2mark": "2-mark answer", "10mark": "10-mark answer" };
+
+function metaBadges({ socratic, guided, verified, by, file, style }) {
   let html = `<span class="badge">${subjectName(state.subject)}</span>`;
+  if (STYLE_BADGES[style]) html += `<span class="badge">${STYLE_BADGES[style]}</span>`;
   if (file) html += `<span class="badge badge-accent" title="This answer follows your uploaded file">From ${escapeHtml(file)}</span>`;
   if (socratic) html += `<span class="badge badge-accent">Socratic</span>`;
   if (guided) html += `<span class="badge badge-warn" title="Set by your parent">Hint mode</span>`;
@@ -767,6 +822,16 @@ async function addVerification(msg, subject, question, answer) {
     $(".msg-meta .by", msg)?.insertAdjacentHTML("beforebegin",
       `<span class="badge badge-success" title="Checked with ${escapeHtml(data.tool)}">${ICON_CHECK}Verified</span>`);
   }
+  // A K-map (digital logic) or circuit drawing (quantum) from the exact tool, always shown
+  const drawn = data.kmap ? [kmapSvg(data.kmap), "Karnaugh map of the expression. Each coloured box is one term of the simplest form."]
+    : data.circuit ? [quantumCircuitSvg(data.circuit), "The circuit the simulator ran. Every qubit starts in |0⟩."]
+    : null;
+  if (drawn && drawn[0]) {
+    const fig = document.createElement("figure");
+    fig.className = "diagram check-figure";
+    fig.innerHTML = `${drawn[0]}<figcaption>${drawn[1]}</figcaption>`; // built by figures.js, which escapes every label
+    msg.append(fig);
+  }
   const box = document.createElement("details");
   box.className = `verify verify-${data.status}`;
   box.open = data.status !== "verified"; // a warning is opened, so it gets read
@@ -795,7 +860,10 @@ async function ask(text) {
   $("#ask-empty")?.remove();
   $("#clear-chat").hidden = false;
 
-  addUserMessage(text);
+  const sentPhoto = photo;
+  showPhoto(null);
+  const style = state.mode === "normal" && !state.hintLocked ? $("#answer-style").value : "standard";
+  addUserMessage(text, sentPhoto?.url);
   state.history.push({ role: "user", text });
 
   const socratic = state.mode === "socratic";
@@ -812,7 +880,10 @@ async function ask(text) {
   try {
     // The server keeps the earlier messages of chat_id, and saves this question and answer there
     const { text: answer, answeredBy, mode } = await api.askStream(
-      { subject, question: text, mode: state.mode, primary: state.model, chat_id: state.chatId, file_id: file?.id ?? null },
+      {
+        subject, question: text, mode: state.mode, primary: state.model, chat_id: state.chatId, file_id: file?.id ?? null,
+        style, image: sentPhoto ? { mime: sentPhoto.mime, data: sentPhoto.data } : null,
+      },
       (soFar) => {
         // First words arrived: swap the skeleton for the answer area
         if (!prose) {
@@ -833,16 +904,17 @@ async function ask(text) {
     // The server says "guided" when a parent turned on hint mode (even if this page didn't know yet)
     const guided = mode === "guided";
     if (guided && !state.hintLocked) { state.hintLocked = true; setMode(state.mode); }
-    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name });
+    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name, style: guided ? "" : style });
     if (state.convo === convo) state.history.push({ role: "ai", text: answer, socratic: socratic || guided });
     // Graphs appear only in Normal mode, where giving the answer is allowed.
     if (!socratic && !guided) await addVerification(msg, subject, text, answer);
-    if (!socratic && !guided && subject === "maths") await addPlot(msg, text);
+    if (!socratic && !guided && subject === "maths" && !sentPhoto) await addPlot(msg, text);
     if (subject === "quantum") addBlochIfMissing(prose, text, answer);
   } catch (err) {
     if (err.status === 401) return backToLogin();
     msg.innerHTML = `<div class="msg-meta"><span class="badge">Error</span></div><div class="prose"><p>${escapeHtml(err.message)}</p></div>`;
     if (state.convo === convo) state.history.pop(); // forget the question that got no answer
+    if (sentPhoto && !photo) showPhoto(sentPhoto); // keep the photo, so it can be sent again
     toast(err.message, "error");
   } finally {
     state.busy = false;
@@ -1078,9 +1150,11 @@ function initAsk() {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); }
   });
+  initPhoto();
   $("#composer").addEventListener("submit", (e) => {
     e.preventDefault();
-    const text = input.value.trim();
+    // A photo can be sent on its own: then we ask the AI to solve what's in it
+    const text = input.value.trim() || (photo ? PHOTO_TEXT : "");
     if (!text) return input.focus();
     input.value = "";
     autosize();
@@ -1905,11 +1979,61 @@ function initFamily() {
   });
 }
 
+/* ---------- Classes (account menu) ---------- */
+
+function renderClasses(classes) {
+  $("#class-list").innerHTML = classes.length ? classes.map((c) => `
+    <li><span><strong>${escapeHtml(c.name)}</strong> <span class="muted small">· ${escapeHtml(c.teacher)}${c.hint_mode ? " · hint mode on" : ""}</span></span>
+      <button type="button" class="btn btn-ghost btn-sm" data-leave-class="${c.id}">Leave</button></li>`).join("")
+    : `<li class="muted small">You haven't joined a class yet.</li>`;
+}
+
+function initClasses() {
+  const dialog = $("#class-dialog");
+  const refresh = async () => {
+    try {
+      renderClasses(await api.myClasses());
+    } catch (err) {
+      if (err.status === 401) return backToLogin();
+      toast(err.message, "error");
+    }
+  };
+  $("#class-btn").addEventListener("click", () => {
+    $("#user-pop").hidden = true;
+    dialog.showModal();
+    refresh();
+  });
+  $("#class-close").addEventListener("click", () => dialog.close());
+  $("#class-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      renderClasses(await api.joinClass($("#class-code").value));
+      $("#class-code").value = "";
+      toast("You joined the class.");
+      loadFamily(); // the class may have hint mode on
+    } catch (err) {
+      if (err.status === 401) return backToLogin();
+      toast(err.message, "error");
+    }
+  });
+  $("#class-list").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-leave-class]");
+    if (!b) return;
+    try {
+      renderClasses(await api.leaveClass(b.dataset.leaveClass));
+      loadFamily();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
 /* ---------- Start ---------- */
 
 // The workspace is for signed-in students only. Parents have their own dashboard.
 if (!api.getToken()) backToLogin();
 if (api.getUser()?.role === "parent") location.replace("/parent.html");
+if (api.getUser()?.role === "teacher") location.replace("/teacher.html");
 // Check the saved login is still valid (it lasts 7 days). Runs in the background.
 api.me().catch((err) => {
   if (err.status === 401) backToLogin();
@@ -1923,6 +2047,7 @@ initStudy();
 initRoadmap();
 initSyllabus();
 initFamily();
+initClasses();
 setMode("normal");
 loadFamily();
 loadStudy(); // your plan, roadmap, scores and recent chats (Home shows "Loading…" until then)
