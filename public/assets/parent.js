@@ -2,8 +2,8 @@
 // A parent links a child with a one-time code, sees their progress,
 // and chooses how the AI answers them. All of it lives in backend/family.py
 // (the plan, quiz and flashcard numbers come from backend/study.py).
-import * as api from "./api.js?v=19";
-import { barChart, wireCharts } from "./figures.js?v=19";
+import * as api from "./api.js?v=20";
+import { barChart, wireCharts } from "./figures.js?v=20";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];

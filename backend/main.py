@@ -4,7 +4,9 @@ import concurrent.futures
 import json
 import os
 import re
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import quote
 from types import SimpleNamespace
@@ -80,7 +82,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
     # which model answered, in which mode, the chat, and why the integrity guard is on (if it is)
-    expose_headers=["X-Answered-By", "X-Answer-Mode", "X-Chat-Id", "X-Integrity"],
+    expose_headers=["X-Answered-By", "X-Answer-Mode", "X-Chat-Id", "X-Integrity", "X-Cached", "Server-Timing"],
 )
 app.add_middleware(BodySizeLimit)  # refuses requests over 15 MB
 
@@ -288,7 +290,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
     model: str = DEFAULT_GEMINI_MODEL          # Gemini model
     backup_model: str = DEFAULT_GROQ_MODEL     # Groq model
-    primary: Literal["gemini", "groq"] = "gemini"  # which one answers first (the other is the backup)
+    primary: Literal["gemini", "groq"] = "groq"  # which one answers first (the other is the backup)
     mode: str = "normal"          # "normal" or "socratic"
     history: list[Turn] = Field(default=[], max_length=20)  # only used when there is no saved chat yet
     chat_id: Optional[int] = None  # the saved chat this question continues (see chats.py)
@@ -303,7 +305,7 @@ class HintRequest(BaseModel):
     level: int = 1                # 1, 2 or 3
     model: str = DEFAULT_GEMINI_MODEL
     backup_model: str = DEFAULT_GROQ_MODEL
-    primary: Literal["gemini", "groq"] = "gemini"
+    primary: Literal["gemini", "groq"] = "groq"
     chat_id: Optional[int] = None  # the hint is saved in this chat
 
 
@@ -482,10 +484,16 @@ def ask(req: AskRequest, user=Depends(current_user)):
 
 # ---------- Backup provider (Groq) ----------
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-# If the main model has not started writing after this many seconds, switch to the backup
-GEMINI_WAIT_SECONDS = 40
-# Runs the Gemini call in the background so we can stop waiting for it
-EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+# Speed rules for getting the first words quickly:
+# - If the main model fails (for example "too many requests"), the backup starts at once.
+# - If the main model hasn't written anything after HEDGE_SECONDS, the backup starts too,
+#   and whichever writes first answers. The main model is not thrown away, so a slow day
+#   for one provider costs a few seconds, not 40.
+# - After GIVE_UP_SECONDS with no words from either, the student gets an error to retry.
+HEDGE_SECONDS = 8
+GIVE_UP_SECONDS = 45
+# Runs the model calls in the background so we can stop waiting for them
+EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=16)
 
 
 def gemini_input(prompt, photo):
@@ -502,8 +510,11 @@ def start_gemini(api_key, model, prompt):
     try:
         stream = client.models.generate_content_stream(model=model, contents=prompt, config=FAST_CONFIG)
         first = next(stream, None)
-    except Exception:
-        # Some models don't accept the speed setting, so try once more without it
+    except Exception as e:
+        # Some models don't accept the speed setting, so try once more without it.
+        # A busy or rate-limited model (429 / 503) is not retried: the backup is faster.
+        if any(code in str(e) for code in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
+            raise
         stream = client.models.generate_content_stream(model=model, contents=prompt)
         first = next(stream, None)
     first_text = first.text if first is not None and first.text else ""
@@ -511,14 +522,23 @@ def start_gemini(api_key, model, prompt):
     return first_text, rest
 
 
+def groq_body(model, prompt):
+    """What we send to Groq. gpt-oss models think before they write; "low" keeps that short."""
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True}
+    if model.startswith("openai/gpt-oss"):
+        body["reasoning_effort"] = "low"
+    return body
+
+
 def start_groq(api_key, model, prompt):
     """Start a Groq answer. Returns (first_text, rest_of_texts)."""
-    client = httpx.Client(timeout=60)
+    # connect: 5 s to reach Groq; read: at most 30 s of silence while it writes
+    client = httpx.Client(timeout=httpx.Timeout(30, connect=5))
     request = client.build_request(
         "POST",
         GROQ_URL,
         headers={"Authorization": f"Bearer {api_key}"},
-        json={"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True},
+        json=groq_body(model, prompt),
     )
     response = client.send(request, stream=True)
     if response.status_code != 200:
@@ -537,7 +557,8 @@ def start_groq(api_key, model, prompt):
                 data = line[len("data: "):]
                 if data == "[DONE]":
                     break
-                piece = json.loads(data)["choices"][0]["delta"].get("content")
+                choices = json.loads(data).get("choices") or [{}]
+                piece = choices[0].get("delta", {}).get("content")
                 if piece:
                     yield piece
         finally:
@@ -548,40 +569,110 @@ def start_groq(api_key, model, prompt):
     return next(rest, ""), rest
 
 
+def _close_later(future):
+    """A model we didn't use keeps writing in the background. Stop reading it once it has started."""
+    def close(f):
+        try:
+            rest = f.result()[1]
+            if hasattr(rest, "close"):
+                rest.close()  # for Groq this closes the connection, so it stops writing
+        except Exception:
+            pass
+    future.add_done_callback(close)
+
+
 def start_answer(req, prompt, photo=None):
-    """Starts an answer with the main provider and switches to the other one
-    if it fails or is too slow. Returns (first_text, rest_of_texts, model_that_answered).
+    """Starts an answer with the main provider, and brings in the backup when the main one
+    fails or is slow (see HEDGE_SECONDS). Returns (first_text, rest_of_texts, model_that_answered).
     With a photo only Gemini is used, because our Groq models can't read pictures."""
     gemini = ("Gemini", GEMINI_API_KEY, req.model, start_gemini, gemini_input(prompt, photo))
     groq = ("Groq", GROQ_API_KEY, req.backup_model, start_groq, prompt)
-    main, backup = (groq, gemini) if req.primary == "groq" else (gemini, groq)
+    order = [groq, gemini] if req.primary == "groq" else [gemini, groq]
     if photo:
         if not GEMINI_API_KEY:
             raise HTTPException(status_code=503, detail="Photos need the Gemini key, and the server doesn't have one.")
-        main, backup = gemini, None
+        order = [gemini]
+    order = [o for o in order if o[1]]  # only providers the server has a key for
+    if not order:
+        raise HTTPException(status_code=503, detail="The server has no API keys yet (backend/.env, or the host's Environment settings).")
 
-    name, key, model, starter, given = main
-    try:
-        if not key:
-            raise RuntimeError(f"no {name.upper()}_API_KEY in backend/.env")
-        first, rest = EXECUTOR.submit(starter, key, model, given).result(timeout=GEMINI_WAIT_SECONDS)
-        return first, rest, model
-    except Exception as e:
-        # Never log or return the keys themselves
-        if isinstance(e, concurrent.futures.TimeoutError):
-            reason = f"no answer after {GEMINI_WAIT_SECONDS}s"
-        else:
-            reason = scrub(e)[:300]
+    running = {}   # future -> model name
+    errors = []
+    waiting = list(order)
 
-    if backup is None or not backup[1]:
-        raise HTTPException(status_code=502, detail=f"Model error: {reason}")
-    b_name, b_key, b_model, b_starter, b_given = backup
-    print(f"[answer] {model} failed ({reason[:80]}), using backup {b_model}", flush=True)
-    try:
-        first, rest = b_starter(b_key, b_model, b_given)
-    except Exception as e2:
-        raise HTTPException(status_code=502, detail=f"Main model: {reason} | Backup model: {scrub(e2)[:300]}")
-    return first, rest, b_model
+    def launch():
+        name, key, model, starter, given = waiting.pop(0)
+        running[EXECUTOR.submit(starter, key, model, given)] = (name, model)
+
+    launch()
+    deadline = time.time() + GIVE_UP_SECONDS
+    while running:
+        # Wait a short time while a backup could still be started, else until the deadline
+        wait = HEDGE_SECONDS if waiting else max(0.0, deadline - time.time())
+        done, _ = concurrent.futures.wait(running, timeout=wait, return_when=concurrent.futures.FIRST_COMPLETED)
+        for future in done:
+            name, model = running.pop(future)
+            try:
+                first, rest = future.result()
+            except Exception as e:
+                # Never log or return the keys themselves
+                errors.append(f"{name}: {scrub(e)[:300]}")
+                print(f"[answer] {model} failed ({scrub(e)[:80]})", flush=True)
+                if waiting:
+                    launch()  # failed fast: start the backup straight away
+                continue
+            for other in running:
+                _close_later(other)
+            return first, rest, model
+        if not done:
+            if waiting:
+                print(f"[answer] no words after {HEDGE_SECONDS}s, starting the backup too", flush=True)
+                launch()
+            elif time.time() >= deadline:
+                for other in running:
+                    _close_later(other)
+                errors.append(f"no answer after {GIVE_UP_SECONDS}s")
+                break
+    raise HTTPException(status_code=502, detail="Model error: " + " | ".join(errors))
+
+
+# ---------- Answer cache ----------
+# The same first question in the same mode (for example "Solve x² − 5x + 6 = 0" in a demo)
+# gets the saved answer straight away instead of a new AI call. Only questions that start
+# a new chat are cached (no earlier messages, no file, no photo), because then the prompt
+# is exactly the same. Kept in memory, so it is empty again after the server restarts.
+CACHE_SIZE = 200
+CACHE_SECONDS = 6 * 3600
+_answer_cache = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def cache_key(req, mode, chat_id):
+    if chat_id or req.history or req.file_id or req.image:
+        return None
+    question = re.sub(r"\s+", " ", req.question).strip().lower()
+    return (req.subject, mode, req.style, req.primary, question)
+
+
+def cached_answer(key):
+    if key is None:
+        return None
+    with _cache_lock:
+        found = _answer_cache.get(key)
+        if not found or time.time() - found[0] > CACHE_SECONDS:
+            return None
+        _answer_cache.move_to_end(key)
+        return found[1], found[2]
+
+
+def remember_answer(key, answer, model):
+    if key is None or not answer.strip() or "*(The answer was cut off" in answer:
+        return
+    with _cache_lock:
+        _answer_cache[key] = (time.time(), answer, model)
+        _answer_cache.move_to_end(key)
+        while len(_answer_cache) > CACHE_SIZE:
+            _answer_cache.popitem(last=False)
 
 
 @app.post("/ask/stream")
@@ -591,11 +682,19 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
     The question and the answer are saved in the student's chat history (chats.py)."""
     if not GEMINI_API_KEY and not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail="The server has no API keys yet (backend/.env, or the host's Environment settings).")
+    began = time.time()
     photo = read_photo(req.image)
     prompt, chat_id, mode, integrity = prepare(req, user)
+    prepared = time.time() - began  # checks + database work before the AI is asked
 
+    # The same first question asked before: answer from the cache, no AI call
+    key = cache_key(req, mode, chat_id)
+    hit = cached_answer(key)
     start = time.time()
-    first, rest, answered_by = start_answer(req, prompt, photo)
+    if hit:
+        first, rest, answered_by = hit[0], iter(()), hit[1]
+    else:
+        first, rest, answered_by = start_answer(req, prompt, photo)
     first_wait = time.time() - start
     # Saved only once the model has started answering, so failed questions don't fill the history
     chat_id = save_question(user, req, chat_id)
@@ -614,8 +713,11 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
                 note = "\n\n*(The answer was cut off by a model error. Please try again.)*"
                 answer.append(note)
                 yield note
-            # Timing shows in the uvicorn window, so you can see where the time goes
-            print(f"[ask/stream] {req.subject} / {answered_by}: first words after {first_wait:.1f}s, "
+            if not hit:
+                remember_answer(key, "".join(answer), answered_by)
+            # Timing shows in the uvicorn window (and Render's Logs page), so you can see where the time goes
+            print(f"[timing] {req.subject} / {answered_by}{' (cached)' if hit else ''}: "
+                  f"preparing {prepared:.1f}s, first words after {first_wait:.1f}s, "
                   f"full answer after {time.time() - start:.1f}s", flush=True)
         finally:
             # Also runs when the student closes the page halfway: the part they saw is kept
@@ -625,8 +727,10 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
         pieces(),
         media_type="text/plain; charset=utf-8",
         # X-Integrity: why the integrity guard is on (URL-encoded, because headers must be plain text)
+        # Server-Timing: shows in the browser's developer tools (F12 > Network > Timing)
         headers={"X-Answered-By": answered_by, "X-Answer-Mode": mode, "X-Chat-Id": str(chat_id),
-                 "X-Integrity": quote(integrity)},
+                 "X-Integrity": quote(integrity), "X-Cached": "1" if hit else "0",
+                 "Server-Timing": f"prep;dur={prepared * 1000:.0f}, first;dur={first_wait * 1000:.0f}"},
     )
 
 
@@ -671,7 +775,7 @@ class GenerateRequest(BaseModel):
     file_id: Optional[int] = None   # make them from this uploaded syllabus file
     model: str = DEFAULT_GEMINI_MODEL
     backup_model: str = DEFAULT_GROQ_MODEL
-    primary: Literal["gemini", "groq"] = "gemini"
+    primary: Literal["gemini", "groq"] = "groq"
 
 
 GENERATE_RULES = {
@@ -836,7 +940,7 @@ class DiagnoseRequest(BaseModel):
     chat_id: Optional[int] = None
     model: str = DEFAULT_GEMINI_MODEL
     backup_model: str = DEFAULT_GROQ_MODEL
-    primary: Literal["gemini", "groq"] = "gemini"
+    primary: Literal["gemini", "groq"] = "groq"
 
 
 # Reading handwritten working from a photo (Gemini only). The model copies, it doesn't correct.

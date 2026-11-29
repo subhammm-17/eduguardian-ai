@@ -11,8 +11,8 @@ export const SUBJECTS = [
 ];
 
 export const MODELS = [
+  { id: "groq", label: "Groq (fastest)", backup: "Gemini" },
   { id: "gemini", label: "Gemini", backup: "Groq" },
-  { id: "groq", label: "Groq", backup: "Gemini" },
 ];
 
 // Suggested prompts shown in the empty Ask screen.

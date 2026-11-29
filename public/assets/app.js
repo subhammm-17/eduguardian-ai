@@ -8,13 +8,13 @@
 // templates, starter flashcard decks and the practice quiz questions).
 // Parental controls: a linked parent can turn on hint mode (checked by the server),
 // and sees this student's plan, roadmap, quizzes and flashcards on the parent dashboard.
-import * as api from "./api.js?v=19";
+import * as api from "./api.js?v=20";
 import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
-} from "./fixtures.js?v=19";
-import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=19";
-import { circuitSvg } from "./circuits.js?v=19";
+} from "./fixtures.js?v=20";
+import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=20";
+import { circuitSvg } from "./circuits.js?v=20";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -23,7 +23,7 @@ const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 
 const state = {
   subject: "maths",
-  model: "gemini",
+  model: "groq", // Groq writes fastest; Gemini is the automatic backup (and reads photos)
   mode: "socratic", // Socratic first: guiding questions, then the full answer once you have tried
   history: [], // { role: "user" | "ai" | "hint", text, mode } of the chat on screen (the server keeps the saved copy)
   integrity: "", // why the integrity guard is on for the chat on screen ("" when it is off)
@@ -824,9 +824,10 @@ function backToLogin() {
 }
 
 // Draws a graph under a maths answer when the question has something to plot.
-async function addPlot(msg, question) {
+// pending: the /plot request, when it was already started (so it runs at the same time as the check)
+async function addPlot(msg, question, pending = null) {
   try {
-    const data = await api.getPlot(question);
+    const data = await (pending ?? api.getPlot(question));
     if (!data.image) return; // nothing to draw, e.g. "What is a matrix?"
     const fig = document.createElement("figure");
     fig.className = "diagram";
@@ -875,10 +876,11 @@ const VERIFY_TEXT = {
   mismatch: ["Check this answer", "badge-warn", "got a different result. Look again at the steps above."],
   computed: ["Solver result", "", "worked this out on its own. Compare it with the answer above."],
 };
-async function addVerification(msg, subject, question, answer, fromFile = false) {
+// pending: the /verify request, when it was already started
+async function addVerification(msg, subject, question, answer, fromFile = false, pending = null) {
   let data;
   try {
-    data = await api.verifyAnswer(subject, question, answer, fromFile);
+    data = await (pending ?? api.verifyAnswer(subject, question, answer, fromFile));
   } catch (e) {
     return; // no check is not worth an error message
   }
@@ -949,6 +951,8 @@ async function ask(text, { reveal = false } = {}) {
   msg.scrollIntoView({ block: "nearest", behavior: "smooth" });
 
   let prose = null;
+  let latest = "";
+  let drawQueued = false;
   try {
     // The server keeps the earlier messages of chat_id, and saves this question and answer there
     const { text: answer, answeredBy, mode, integrity } = await api.askStream(
@@ -962,7 +966,16 @@ async function ask(text, { reveal = false } = {}) {
           msg.innerHTML = `<div class="msg-meta"></div><div class="prose caret"></div>`;
           prose = $(".prose", msg);
         }
-        prose.innerHTML = rich(soFar, false, true);
+        // Drawing the maths is slow, so redraw at most once per screen refresh,
+        // not for every word (a long answer arrives in hundreds of small pieces)
+        latest = soFar;
+        if (!drawQueued) {
+          drawQueued = true;
+          requestAnimationFrame(() => {
+            drawQueued = false;
+            if (prose.classList.contains("caret")) prose.innerHTML = rich(latest, false, true);
+          });
+        }
       },
       (chatId) => { if (state.convo === convo && chatId) state.chatId = chatId; },
     );
@@ -987,8 +1000,14 @@ async function ask(text, { reveal = false } = {}) {
     // Checks, the confidence score and graphs only for full answers (Normal mode or after your try)
     const full = mode === "normal" || mode === "reveal";
     const checkAgainst = mode === "reveal" ? problem : text;
-    if (full) await addVerification(msg, subject, checkAgainst, answer, Boolean(file));
-    if (full && subject === "maths" && !sentPhoto) await addPlot(msg, checkAgainst);
+    // The check and the graph are asked for at the same time (not one after the other),
+    // then shown in a fixed order: the check first, the graph below it
+    const checking = full ? api.verifyAnswer(subject, checkAgainst, answer, Boolean(file)) : null;
+    const plotting = full && subject === "maths" && !sentPhoto ? api.getPlot(checkAgainst) : null;
+    checking?.catch(() => {}); // errors are handled below; this only stops a "not handled" warning
+    plotting?.catch(() => {});
+    if (checking) await addVerification(msg, subject, checkAgainst, answer, Boolean(file), checking);
+    if (plotting) await addPlot(msg, checkAgainst, plotting);
     if (subject === "quantum") addBlochIfMissing(prose, text, answer);
   } catch (err) {
     if (err.status === 401) return backToLogin();
