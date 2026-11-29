@@ -281,9 +281,9 @@ function showDiagramText(box) {
   box.replaceWith(details);
 }
 
-// Redraw Mermaid diagrams when the bright/dark theme changes
+// Redraw Mermaid diagrams when the look changes (Doodle mode on/off)
 new MutationObserver(() => mermaidLib && drawMermaid()).observe(document.documentElement, {
-  attributes: true, attributeFilter: ["data-theme"],
+  attributes: true, attributeFilter: ["data-theme", "data-look"],
 });
 
 function toast(message, type = "") {
