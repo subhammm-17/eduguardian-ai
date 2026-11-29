@@ -23,6 +23,7 @@ from chats import recent_chats
 from security import RateLimit
 
 KEEP_QUIZZES = 100       # newest quiz scores kept per student
+KEEP_DECKS = 20          # newest AI-made flashcard decks kept per student (see main.py, /generate)
 SAVES_PER_USER = RateLimit(120, 60, "Too many changes at once. Please wait a minute.")
 
 router = APIRouter(prefix="/study", tags=["study"])
@@ -167,6 +168,7 @@ def my_study(user=Depends(current_user)):
     with _db() as conn:
         tasks = _load(conn, user["id"], "tasks")
         roadmap = _load(conn, user["id"], "roadmap")
+        decks = _load(conn, user["id"], "decks") or []
         quizzes = conn.execute(
             "SELECT topic, score, total, created_at FROM quiz_results WHERE user_id = ? ORDER BY id DESC LIMIT 8",
             (user["id"],)).fetchall()
@@ -180,6 +182,7 @@ def my_study(user=Depends(current_user)):
                     for q in reversed(quizzes)],  # oldest first, for the chart
         "cards": [{"day": c["day"], "count": c["count"]} for c in cards],
         "recent_chats": recent_chats(user["id"], 5),
+        "decks": decks,
     }
 
 
@@ -243,4 +246,22 @@ def save_cards(req: CardsRequest, user=Depends(current_user)):
             """INSERT INTO card_reviews (user_id, day, count) VALUES (?, ?, ?)
                ON CONFLICT (user_id, day) DO UPDATE SET count = card_reviews.count + excluded.count""",
             (user["id"], req.day, req.count))
+    return {"ok": True}
+
+
+# ---------- AI-made flashcard decks ----------
+# main.py (/generate) makes the cards; they are kept here, newest first.
+def add_deck(user_id, deck):
+    with _db() as conn:
+        decks = _load(conn, user_id, "decks") or []
+        decks = [deck] + [d for d in decks if d["id"] != deck["id"]]
+        _store(conn, user_id, "decks", decks[:KEEP_DECKS])
+
+
+@router.delete("/decks/{deck_id}")
+def delete_deck(deck_id: str, user=Depends(current_user)):
+    SAVES_PER_USER.hit(user["id"])
+    with _db() as conn:
+        decks = _load(conn, user["id"], "decks") or []
+        _store(conn, user["id"], "decks", [d for d in decks if d["id"] != deck_id])
     return {"ok": True}

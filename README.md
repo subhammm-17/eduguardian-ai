@@ -1,32 +1,139 @@
 # EduGuardian AI
 
-A study companion for university students in mathematics, digital logic and quantum computing. It explains concepts, offers a Socratic mode that guides students through problems without giving the answer away, generates flashcards and quizzes, and verifies mathematical results with a symbolic solver.
+A study companion for college students in **mathematics, digital logic and quantum computing**.
+It explains concepts, guides students Socratically, and **checks the AI's answers with exact tools**
+(SymPy, a truth-table engine and a quantum simulator), so students know when they can trust a result.
 
-## What's here
+Live site (if it is running): https://eduguardian-ai-efw1.onrender.com
 
-- **Landing page** (`public/index.html`): product overview.
-- **Sign in / sign up** (`public/login.html`): form with validation. Not connected to real accounts yet.
-- **Workspace** (`public/app.html`):
-  - **Home:** dashboard with cards due, last quiz score and roadmap progress.
-  - **Ask:** Normal and Socratic modes with a hint ladder, plus streamed Markdown and maths answers.
-  - **Study:** flashcards with spaced repetition, and timed or untimed quizzes with feedback.
-  - **Syllabus** and **Roadmap**: previews of upcoming features.
+## What it can do
 
-The workspace currently runs on sample data from `public/assets/fixtures.js`.
+| Part | What the student gets |
+|---|---|
+| **Ask** | Streamed answers with maths (KaTeX), tables, logic-circuit drawings, flowcharts and a 3-D Bloch sphere. Gemini answers first, Groq takes over if Gemini fails. |
+| **Verified answers** | After a Normal answer, an exact tool works the problem out again. Same result: a green **Verified** badge. Different result: a yellow **Check this answer** box with the tool's result. Maths uses SymPy (equations, derivatives, integrals, limits, simplifying), digital logic a truth-table engine, quantum a state-vector simulator. |
+| **Graphs** | Maths answers get an exact graph (roots, derivative, area under a curve). |
+| **Socratic mode + hints** | Guiding questions instead of answers, and a 3-step hint ladder (nudge, method, first step). |
+| **Syllabus** | Upload PDF or text notes, then "Ask from this file": answers follow your notes and cite pages like [p. 4]. |
+| **Study** | Flashcards with Leitner boxes and keyboard shortcuts. **Make a deck with AI** from any topic or from your notes (saved to your account). **Quizzes are written by the AI for your topic**; maths questions are checked with SymPy and any question the solver disagrees with is thrown away. |
+| **Roadmap** | A week-by-week plan that fits before your exam date, with ticks that count towards progress. |
+| **Home** | Your real numbers only: cards reviewed, quiz scores, roadmap progress, today's plan and recent chats. |
+| **Chat history** | Every question, answer and hint is saved. Open an old chat and keep asking. |
+| **Parents** | A parent account links to a student with a one-time code, sees progress (never full chats), and can turn on **hint mode**, which the server enforces: the AI then never gives final answers. |
+| **Safety** | Rate limits, security headers with a Content Security Policy, size limits, and API keys that never reach the browser. |
+
+## Run it on your Windows computer (Git Bash)
+
+You need: **Git for Windows** (it includes Git Bash) and **Python 3.11 or newer**
+(when installing Python, tick **"Add python.exe to PATH"**).
+
+### The easy way
+
+1. Open your project folder in File Explorer (for example `Documents\eduguardian-ai`).
+2. Double-click **`Start EduGuardian.bat`**. The first time it creates `backend\venv` and installs the
+   Python packages (a few minutes). Then your browser opens **http://127.0.0.1:8000** by itself.
+3. Keep the black window open while you use the site. Close it to stop.
+
+### Step by step in Git Bash
+
+```bash
+# 1. Go to your project folder (use the folder where you cloned it)
+cd ~/Documents/eduguardian-ai
+
+# 2. Get the newest version
+git checkout main
+git pull
+
+# 3. First time only: make the Python environment and install the packages
+cd backend
+python -m venv venv
+source venv/Scripts/activate
+pip install -r requirements.txt
+
+# (Every other time, only this line is needed in the backend folder:)
+# source venv/Scripts/activate
+
+# 4. Start the server (it also serves the website)
+uvicorn main:app --reload
+```
+
+Then open **http://127.0.0.1:8000** in your browser. Press **Ctrl + C** in Git Bash to stop.
+
+### Your API keys (never share them)
+
+The AI needs keys in a file called **`backend/.env`**. You type them in yourself; never paste a key
+into a chat (including with Claude), a screenshot or a commit. `.env` is already in `.gitignore`,
+so Git will not upload it.
+
+1. Get a free key from Google AI Studio (Gemini) and, as a backup, one from Groq.
+2. In Git Bash, from the project folder, open the file in Notepad:
+
+   ```bash
+   notepad backend/.env
+   ```
+
+   (Click **Yes** if Notepad asks to create it.) Put these two lines in it, with your own keys
+   after the `=` signs, then save and close Notepad:
+
+   ```
+   GEMINI_API_KEY=
+   GROQ_API_KEY=
+   ```
+
+3. Check the keys are found, without showing them:
+
+   ```bash
+   cd backend
+   python check_env.py
+   ```
+
+   It should say `found=True` for each key. Restart the server after changing `.env`.
+
+Without keys the site still opens: graphs, answer checking, flashcards, the practice quiz,
+the roadmap, syllabus uploads and the parent dashboard all work; only new AI answers need a key.
+
+### Check that answer checking works (no key needed)
+
+```bash
+cd backend
+source venv/Scripts/activate
+python test_verify.py
+```
+
+Every line should say **PASS** (26 checks: right answers accepted, wrong ones caught, unsafe input refused).
+Useful numbers for the report.
+
+## Try it (5-minute demo)
+
+1. Create an account, go to **Ask**, keep **Normal**, ask `Solve x^2 - 5x + 6 = 0`.
+   You get the answer, a graph, and a green **Verified** badge ("SymPy agrees with this answer").
+2. Switch the subject to **Digital logic** and ask `Simplify A'B + AB and show the truth table`.
+   Open the "Verified" box to see the truth table from the engine.
+3. Switch to **Quantum computing** and ask `What are the measurement probabilities of a Bell state made with H and CNOT?`.
+4. Go to **Study → Quiz**, type a topic like `Derivatives`, press **Generate quiz**.
+5. **Study → Flashcards → Make a new deck with AI**, topic `Karnaugh maps`.
+6. **Syllabus**: upload a PDF of your notes, press **Ask from this file**, ask about it.
+7. Account menu (round button, top right) → **Parent link** → make a code. In another browser
+   (or a private window), create a **Parent** account and type the code. Turn on hint mode and ask
+   the same maths question again as the student: now you only get hints.
 
 ## Technology
 
-- Plain HTML, CSS and JavaScript (ES modules) with no build step.
-- CDN libraries with pinned versions: marked (Markdown), DOMPurify (sanitising), KaTeX (maths).
-- Hosted on Netlify. Planned backend: Netlify Functions, Netlify Identity, Netlify Database, Netlify Blobs and Netlify AI Gateway.
+- **Frontend:** plain HTML, CSS and JavaScript (no build step), in `public/`.
+  CDN libraries with pinned versions: marked, DOMPurify, KaTeX, Mermaid.
+- **Backend:** Python FastAPI in `backend/` (it also serves the website).
+  Gemini (main) and Groq (backup) for AI; SymPy + matplotlib for checking and graphs; pypdf for notes.
+- **Database:** SQLite file `backend/users.db` on your computer; Postgres (Neon) online.
+- **Hosting:** Render, from `render.yaml`. See [DEPLOY.md](./DEPLOY.md).
 
-## Run locally
-
-```bash
-netlify dev
-```
-
-Then open the URL it prints. Any static file server pointed at `public/` also works.
+| File | What it does |
+|---|---|
+| `backend/main.py` | Ask, hints, graphs, answer checking, AI quizzes and decks |
+| `backend/verify.py` | The exact checkers: SymPy, truth tables, quantum simulator |
+| `backend/auth.py`, `family.py` | Accounts, parent links, hint mode |
+| `backend/chats.py`, `study.py`, `syllabus.py`, `notes.py` | Chat history, study data, uploads, picking the right parts of your notes |
+| `backend/security.py` | Rate limits, security headers, size limits |
+| `public/assets/app.js` | The whole workspace (Home, Ask, Syllabus, Study, Roadmap) |
 
 ## Put it online
 
@@ -34,4 +141,4 @@ See [DEPLOY.md](./DEPLOY.md): free hosting on Render, with a free Neon database 
 
 ## Roadmap
 
-See [PLAN.md](./PLAN.md). The next milestones are accounts, the tutoring API with Socratic safety checks, answer verification, syllabus chat (RAG), generated flashcards and quizzes, and the roadmap builder.
+See [PLAN.md](./PLAN.md).

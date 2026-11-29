@@ -1,8 +1,10 @@
 import concurrent.futures
 import json
 import os
+import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal, Optional
 
 import httpx
@@ -27,8 +29,9 @@ from notes import best_excerpt, notes_rules
 from plots import make_plot
 from security import (LOCAL_ORIGINS, BodySizeLimit, RateLimit, add_security_headers,
                       extra_origins, scrub)
-from study import init_study_db, router as study_router
+from study import add_deck, init_study_db, router as study_router
 from syllabus import file_text, init_syllabus_db, router as syllabus_router
+from verify import verify
 
 # The host's own API keys, read from backend/.env (never sent to the browser, never logged).
 # backend/.env must contain two lines like:
@@ -105,6 +108,33 @@ FORMAT_RULES = (
     "```figure\nbloch theta=90 phi=0 label=|+⟩\n```\n"
     "The website draws a real 3-D Bloch sphere from it. Named states also work: bloch state=0, 1, +, -, +i or -i."
 )
+
+# Answer checking (see verify.py). Only in Normal mode, where the final answer may be shown.
+# The model restates the problem and its final answer in a small block that the website hides;
+# our own tools (SymPy, a truth-table engine, a quantum simulator) then work it out again.
+CHECK_RULES = {
+    "maths": (
+        "If your answer ends in a definite result, finish with this hidden block (the website hides it), "
+        "using plain maths like x^2, sqrt(x), sin(x), pi, with no LaTeX and no $ signs. Use exactly ONE of these task lines: "
+        "solve: <equation in one variable> | derivative: <expression> | integral: <expression> | "
+        "limit: <expression>, x -> <point> | simplify: <expression> | evaluate: <expression>. Example:\n"
+        "```check\nsolve: x^2 - 5x + 6 = 0\nanswer: 2, 3\n```\n"
+        "For an integral, write the antiderivative without + C. Leave the block out for questions with no single result."
+    ),
+    "digital_logic": (
+        "If the question has a Boolean expression to simplify or a truth table to make, finish with this hidden block "
+        "(the website hides it). Write expressions with single capital letters, ' for NOT, + for OR and letters side by side "
+        "for AND. Example:\n```check\nsimplify: A'B + AB\nanswer: B\n```\n"
+        "Leave the block out when there is no expression."
+    ),
+    "quantum": (
+        "If the question involves a small circuit (at most 5 qubits) whose measurement probabilities you state, finish with "
+        "this hidden block (the website hides it). Gates: H, X, Y, Z, S, T, RX(angle), RY(angle), RZ(angle) on one qubit, "
+        "CNOT control target, CZ a b, SWAP a b. Qubit 0 is the leftmost bit; all qubits start in |0⟩. Example:\n"
+        "```check\ncircuit: H 0; CNOT 0 1\nanswer: 00: 0.5, 11: 0.5\n```\n"
+        "Leave the block out when there is no circuit."
+    ),
+}
 
 # Socratic mode: guide the student with questions instead of giving the answer away
 SOCRATIC_RULES = (
@@ -223,6 +253,8 @@ def build_prompt(subject, question, mode="normal", history=(), extra="", guided=
     parts = [SUBJECT_PROMPTS[subject], FORMAT_RULES]
     if mode == "socratic":
         parts.append(SOCRATIC_RULES)
+    elif not guided:
+        parts.append(CHECK_RULES[subject])
     if guided:
         parts.append(GUIDED_RULES)
     if extra:
@@ -294,6 +326,12 @@ def save_question(user, req, chat_id):
 
 class PlotRequest(BaseModel):
     question: str = Field(max_length=MAX_QUESTION)
+
+
+class VerifyRequest(BaseModel):
+    subject: str = Field(max_length=40)
+    question: str = Field(max_length=MAX_QUESTION)
+    answer: str = Field(max_length=40000)
 
 
 @app.get("/health")
@@ -488,6 +526,144 @@ def hint(req: HintRequest, user=Depends(current_user)):
     return {"level": req.level, "hint": text, "answered_by": answered_by, "chat_id": chat_id}
 
 
+# ---------- AI-made quizzes and flashcards ----------
+class GenerateRequest(BaseModel):
+    kind: Literal["quiz", "cards"]
+    subject: str = Field(max_length=40)
+    topic: str = Field(min_length=1, max_length=200)
+    difficulty: Literal["Easy", "Medium", "Hard"] = "Medium"
+    count: int = Field(default=5, ge=1, le=12)
+    file_id: Optional[int] = None   # make them from this uploaded syllabus file
+    model: str = DEFAULT_GEMINI_MODEL
+    backup_model: str = DEFAULT_GROQ_MODEL
+    primary: Literal["gemini", "groq"] = "gemini"
+
+
+GENERATE_RULES = {
+    "quiz": (
+        "Write a multiple-choice quiz with exactly {count} questions at {difficulty} level about: {topic}.\n"
+        "Reply with ONLY a JSON array, no other text. Each item looks like:\n"
+        '{{"q": "question", "options": ["A", "B", "C", "D"], "answer": 1, "explanation": "why", "check": "..."}}\n'
+        "- exactly 4 options, one correct; answer is the index (0-3) of the correct option.\n"
+        "- write maths in LaTeX inside $...$ (escape backslashes for JSON, like \\\\frac).\n"
+        "- check: when a question has one exact result that the hidden check block described above can express, "
+        "the lines of that block (without the ``` lines), joined by \\n (for example \"solve: x^2 - 5x + 6 = 0\\nanswer: 2, 3\"); otherwise an empty string.\n"
+        "- the options must be clearly different; only one may be correct."
+    ),
+    "cards": (
+        "Write exactly {count} flashcards at {difficulty} level about: {topic}.\n"
+        "Reply with ONLY a JSON array, no other text. Each item looks like:\n"
+        '{{"front": "short question", "back": "short answer (one or two sentences)"}}\n'
+        "Write maths in LaTeX inside $...$ (escape backslashes for JSON, like \\\\frac). "
+        "No tables or diagrams on cards."
+    ),
+}
+
+
+def _json_list(text):
+    """The JSON array inside a model's reply (models sometimes add ``` fences or a sentence)."""
+    start, end = text.find("["), text.rfind("]")
+    if start == -1 or end <= start:
+        return None
+    raw = text[start:end + 1]
+    # LaTeX like \frac is often not escaped for JSON (and \f would quietly become a strange character),
+    # so a lone backslash before a word gets escaped first
+    raw = re.sub(r"(?<!\\)\\(?=[A-Za-z]{2,})", r"\\\\", raw)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        try:  # any other lone backslash
+            data = json.loads(re.sub(r'(?<!\\)\\(?![\\"/nu])', r"\\\\", raw))
+        except ValueError:
+            return None
+    return data if isinstance(data, list) else None
+
+
+def _short(value, limit):
+    """Text from the model's JSON, cut to a size limit. A "\\n" that the backslash fix above
+    kept as two characters (because a letter followed) is turned back into a new line, except
+    in LaTeX words like \\neq or \\nabla."""
+    if not isinstance(value, (str, int, float)):
+        return ""
+    text = re.sub(r"\\n(?!abla|eq|e\b|ot|u\b|eg|ewline)", "\n", str(value))
+    return text.strip()[:limit]
+
+
+def _clean_quiz(items, subject):
+    """Keeps well-formed questions. Maths questions are checked with SymPy:
+    a question whose 'correct' option the solver disagrees with is dropped."""
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        options = it.get("options")
+        answer = it.get("answer")
+        if not (isinstance(options, list) and len(options) == 4 and isinstance(answer, int) and 0 <= answer < 4):
+            continue
+        q = {"type": "mcq", "q": _short(it.get("q"), 600), "options": [_short(o, 200) for o in options],
+             "answer": answer, "explanation": _short(it.get("explanation"), 800), "verified": False}
+        if not q["q"] or not all(q["options"]) or len(set(q["options"])) < 4:
+            continue
+        check = _short(it.get("check"), 300)
+        if check and subject in ("maths", "digital_logic", "quantum"):
+            result = verify(subject, q["q"], f"```check\n{check}\n```")
+            if result["status"] == "mismatch":
+                print(f"[generate] dropped a quiz question the solver disagrees with: {q['q'][:80]}", flush=True)
+                continue
+            q["verified"] = result["status"] == "verified"
+        out.append(q)
+    return out
+
+
+def _clean_cards(items):
+    out = []
+    for it in items:
+        if isinstance(it, dict):
+            front, back = _short(it.get("front"), 300), _short(it.get("back"), 500)
+            if front and back:
+                out.append({"front": front, "back": back})
+    return out
+
+
+@app.post("/generate")
+def generate(req: GenerateRequest, user=Depends(current_user)):
+    """Makes a quiz or a flashcard deck about any topic with the AI (optionally from an uploaded file).
+    Quizzes come back to the page; decks are also saved for the student (study.py)."""
+    if req.subject not in SUBJECT_PROMPTS:
+        raise HTTPException(status_code=400, detail="Unknown subject")
+    if not GEMINI_API_KEY and not GROQ_API_KEY:
+        raise HTTPException(status_code=503, detail="The server has no API keys yet (backend/.env, or the host's Environment settings).")
+    check_models(req)
+    count_ai_call(user)
+    topic = re.sub(r"[\x00-\x1f\x7f]", " ", req.topic).strip()
+    # notes_for() picks the parts of the file that match the topic
+    notes = notes_for(user, SimpleNamespace(file_id=req.file_id, subject=req.subject, question=topic))
+    rules = GENERATE_RULES[req.kind].format(count=req.count, difficulty=req.difficulty.lower(), topic=topic)
+    parts = [SUBJECT_PROMPTS[req.subject], CHECK_RULES[req.subject] if req.kind == "quiz" else "", notes, rules]
+    prompt = "\n\n".join(p for p in parts if p)
+
+    items = None
+    for _ in range(2):  # one retry when the reply isn't valid JSON
+        first, rest, answered_by = start_answer(req, prompt)
+        try:
+            text = first + "".join(rest)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Model error: {scrub(e)[:300]}")
+        found = _json_list(text)
+        if found:
+            items = _clean_quiz(found, req.subject) if req.kind == "quiz" else _clean_cards(found)
+            if items:
+                break
+    if not items:
+        raise HTTPException(status_code=502, detail="The AI didn't make usable questions this time. Please try again.")
+    items = items[:req.count]
+    if req.kind == "quiz":
+        return {"questions": items, "answered_by": answered_by}
+    deck = {"id": f"g{int(time.time() * 1000)}", "name": topic[:60], "subject": req.subject, "cards": items}
+    add_deck(user["id"], deck)
+    return {"deck": deck, "answered_by": answered_by}
+
+
 @app.post("/plot")
 def plot(req: PlotRequest, user=Depends(current_user)):
     """Draws a graph for a maths question with SymPy + matplotlib (no AI, no API key needed).
@@ -502,6 +678,17 @@ def plot(req: PlotRequest, user=Depends(current_user)):
         print(f"[plot] could not draw a graph: {e}", flush=True)
         result = None
     return result or {"image": None}
+
+
+@app.post("/verify")
+def check_answer(req: VerifyRequest, user=Depends(current_user)):
+    """Checks a Normal-mode answer with an exact tool (see verify.py). No AI, no API key.
+    Returns {"status": "verified" | "mismatch" | "computed" | "unchecked", ...}."""
+    PLOTS_PER_MINUTE.hit(user["id"])
+    # The check shows the result, so hint mode never gets one
+    if answer_mode_for(user) == "hints":
+        return {"status": "unchecked"}
+    return verify(req.subject, req.question, req.answer)
 
 
 # ---------- The website ----------
