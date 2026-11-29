@@ -6,6 +6,7 @@ import os
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 from types import SimpleNamespace
 from typing import Literal, Optional
 
@@ -26,8 +27,11 @@ from google.genai import types
 
 from auth import current_user, init_db, router as auth_router
 from classes import init_classes_db, router as classes_router
-from chats import history_for, init_chats_db, new_chat, router as chats_router, save_message, usable_chat
+from chats import (chat_modes, history_for, init_chats_db, new_chat, router as chats_router, save_message,
+                   tried_yet, usable_chat)
+from diagnose import diagnose, diagnosis_markdown
 from family import answer_mode_for, init_family_db, log_activity, router as family_router
+from integrity import INTEGRITY_REMINDER, INTEGRITY_RULES, integrity_check, integrity_reason
 from notes import best_excerpt, notes_rules
 from plots import make_plot
 from security import (LOCAL_ORIGINS, BodySizeLimit, RateLimit, add_security_headers,
@@ -75,7 +79,8 @@ app.add_middleware(
     allow_origins=extra_origins(),
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
-    expose_headers=["X-Answered-By", "X-Answer-Mode", "X-Chat-Id"],  # which model answered, in which mode, and the chat
+    # which model answered, in which mode, the chat, and why the integrity guard is on (if it is)
+    expose_headers=["X-Answered-By", "X-Answer-Mode", "X-Chat-Id", "X-Integrity"],
 )
 app.add_middleware(BodySizeLimit)  # refuses requests over 15 MB
 
@@ -162,6 +167,9 @@ STYLE_RULES = {
     ),
 }
 STYLE_NAMES = {"steps": "Step by step", "2mark": "2-mark answer", "10mark": "10-mark answer"}
+# A question with parts (a), (b), ...: one check block per part, so the confidence score
+# can say which parts were checked (see confidence() in verify.py)
+MULTI_PART_RULE = "If the question has several parts with a definite result each, write one check block per part (at most 4)."
 
 # A photo of the question (Ask page, camera button). Only Gemini reads photos.
 PHOTO_RULES = (
@@ -193,13 +201,24 @@ def read_photo(photo):
     return raw, photo.mime
 
 
-# Socratic mode: guide the student with questions instead of giving the answer away
+# Socratic mode (the default on the Ask page): guide the student with questions instead of giving
+# the answer away. Once the student has tried, the page offers "Show full answer" (REVEAL_RULES).
 SOCRATIC_RULES = (
     "You are in Socratic mode, and these rules win over anything above. Do NOT give the final answer or a full worked solution. "
-    "Ask one or two short guiding questions, point out the next small step, "
-    "and let the student do the work. If the student shows their own attempt, "
-    "tell them which parts are right and where to look again."
+    "Start with one sentence on the idea or rule the problem needs. Then ask one or two short guiding questions, "
+    "point out the next small step, and let the student do the work. If the student shows their own attempt, "
+    "tell them which parts are right and where to look again. End by asking the student to try the next step "
+    "and send their working."
 )
+
+# "Show full answer": only after the student tried (chats.tried_yet). The answer is checked like a Normal one.
+REVEAL_RULES = (
+    "The student has already tried this problem in the conversation above, and now asks for the full solution. "
+    "Give the complete worked solution of the problem the conversation is about, step by step, with the final answer. "
+    "Start with one or two sentences on what was right in the student's attempt and where it went wrong, "
+    "so they learn from it."
+)
+REVEAL_QUESTION = "Show me the full worked solution now."
 
 # Hint mode, turned on by a parent (see family.py). The student can't turn it off:
 # the server adds these rules to every question that student asks.
@@ -305,21 +324,28 @@ def count_ai_call(user):
     ASK_PER_DAY.hit(user["id"])
 
 
-def build_prompt(subject, question, mode="normal", history=(), extra="", guided=False, style="standard", photo=False):
+def build_prompt(subject, question, mode="normal", history=(), extra="", guided=False, style="standard", photo=False,
+                 integrity=False):
     """Puts together everything the model needs: the subject's instruction,
     Socratic rules (if on), hint-mode rules (if a parent turned them on),
-    the last few messages, then the new question."""
+    integrity-guard rules (if the question looks like an exam or assignment),
+    the last few messages, then the new question.
+    mode is "normal", "socratic" or "reveal" (the full answer after the student tried)."""
     parts = [SUBJECT_PROMPTS[subject], FORMAT_RULES]
     if mode == "socratic":
         parts.append(SOCRATIC_RULES)
-    elif not guided:
-        parts.append(CHECK_RULES[subject])
+    elif not guided and not integrity:
+        parts.append(CHECK_RULES[subject] + " " + MULTI_PART_RULE)
+        if mode == "reveal":
+            parts.append(REVEAL_RULES)
         if STYLE_RULES.get(style):
             parts.append(STYLE_RULES[style])
     if photo:
         parts.append(PHOTO_RULES)
     if guided:
         parts.append(GUIDED_RULES)
+    if integrity:
+        parts.append(INTEGRITY_RULES)
     if extra:
         parts.append(extra)
     recent = list(history)[-MAX_HISTORY:]  # (role, text) pairs
@@ -330,6 +356,8 @@ def build_prompt(subject, question, mode="normal", history=(), extra="", guided=
     if guided:
         # Said again after the question, so text inside the question can't talk the model out of it
         parts.append(GUIDED_REMINDER)
+    if integrity:
+        parts.append(INTEGRITY_REMINDER)
     return "\n\n".join(parts)
 
 
@@ -338,7 +366,7 @@ def answer_mode(user, requested):
     request becomes "guided" (Socratic stays Socratic, which also hides the answer).
     Returns (mode, guided)."""
     guided = answer_mode_for(user) == "hints"
-    if guided and requested == "normal":
+    if guided and requested in ("normal", "reveal"):
         return "guided", True
     return requested, guided
 
@@ -359,26 +387,49 @@ def notes_for(user, req):
     return notes_rules(name, best_excerpt(text, req.question), name.lower().endswith(".pdf"))
 
 
+STICKY_INTEGRITY = ("The integrity guard is on for this chat, because an earlier question looked like "
+                    "an exam or assignment question.")
+
+
+def integrity_for(question, chat_id):
+    """(on, reason): is the integrity guard on for this question? It stays on for the rest of a chat
+    once one question in it looked like an exam or assignment question."""
+    flagged, reasons = integrity_check(question)
+    if flagged:
+        return True, integrity_reason(reasons)
+    if any(mode == "integrity" for _, mode in chat_modes(chat_id)):
+        return True, STICKY_INTEGRITY
+    return False, ""
+
+
 def prepare(req, user):
-    """Checks a question and builds its prompt. Returns (prompt, chat id or None, mode)."""
-    if req.mode not in ("normal", "socratic"):
+    """Checks a question and builds its prompt. Returns (prompt, chat id or None, mode, integrity reason)."""
+    if req.mode not in ("normal", "socratic", "reveal"):
         raise HTTPException(status_code=400, detail="Unknown mode")
     if req.subject not in SUBJECT_PROMPTS:
         raise HTTPException(status_code=400, detail="Unknown subject")
     check_models(req)
-    count_ai_call(user)
     mode, guided = answer_mode(user, req.mode)
     notes = notes_for(user, req)
     # Earlier messages come from the saved chat. A new chat starts when the subject or file changed.
     chat_id = usable_chat(user, req.chat_id, req.subject, req.file_id)
+    # Integrity guard (integrity.py): exam or assignment questions get hints only.
+    # A parent's or teacher's hint mode already hides answers, so it wins.
+    integrity, reason = (False, "") if guided else integrity_for(req.question, chat_id)
+    if integrity:
+        mode = "integrity"
+    elif mode == "reveal" and not (chat_id and tried_yet(chat_id)):
+        raise HTTPException(status_code=403, detail="Try the problem first: send your attempt, ask for a hint or "
+                            "press Check my working. Then you can see the full answer.")
+    count_ai_call(user)
     if chat_id:
         history = history_for(chat_id, MAX_HISTORY)
     else:
         history = [("user" if t.role == "user" else "ai", t.content) for t in req.history]
     log_activity(user, "question", req.subject, mode, ("[photo] " if req.image else "") + req.question)
-    prompt = build_prompt(req.subject, req.question, req.mode, history, extra=notes, guided=guided,
-                          style=req.style, photo=req.image is not None)
-    return prompt, chat_id, mode
+    prompt = build_prompt(req.subject, req.question, req.mode, history,
+                          extra=notes, guided=guided, style=req.style, photo=req.image is not None, integrity=integrity)
+    return prompt, chat_id, mode, reason
 
 
 def save_question(user, req, chat_id):
@@ -398,6 +449,7 @@ class VerifyRequest(BaseModel):
     subject: str = Field(max_length=40)
     question: str = Field(max_length=MAX_QUESTION)
     answer: str = Field(max_length=40000)
+    from_file: bool = False  # the answer came from an uploaded file (the confidence score looks for page citations)
 
 
 @app.get("/health")
@@ -415,7 +467,7 @@ def ask(req: AskRequest, user=Depends(current_user)):
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="The server has no GEMINI_API_KEY yet (backend/.env, or the host's Environment settings).")
     photo = read_photo(req.image)
-    prompt, chat_id, mode = prepare(req, user)
+    prompt, chat_id, mode, _ = prepare(req, user)
 
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
@@ -540,7 +592,7 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
     if not GEMINI_API_KEY and not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail="The server has no API keys yet (backend/.env, or the host's Environment settings).")
     photo = read_photo(req.image)
-    prompt, chat_id, mode = prepare(req, user)
+    prompt, chat_id, mode, integrity = prepare(req, user)
 
     start = time.time()
     first, rest, answered_by = start_answer(req, prompt, photo)
@@ -572,7 +624,9 @@ def ask_stream(req: AskRequest, user=Depends(current_user)):
     return StreamingResponse(
         pieces(),
         media_type="text/plain; charset=utf-8",
-        headers={"X-Answered-By": answered_by, "X-Answer-Mode": mode, "X-Chat-Id": str(chat_id)},
+        # X-Integrity: why the integrity guard is on (URL-encoded, because headers must be plain text)
+        headers={"X-Answered-By": answered_by, "X-Answer-Mode": mode, "X-Chat-Id": str(chat_id),
+                 "X-Integrity": quote(integrity)},
     )
 
 
@@ -750,8 +804,9 @@ def plot(req: PlotRequest, user=Depends(current_user)):
     """Draws a graph for a maths question with SymPy + matplotlib (no AI, no API key needed).
     Returns {"image": None} when there is nothing to draw, e.g. "What is a matrix?"."""
     PLOTS_PER_MINUTE.hit(user["id"])
-    # A graph can show the answer (for example where a curve crosses zero), so hint mode has none
-    if answer_mode_for(user) == "hints":
+    # A graph can show the answer (for example where a curve crosses zero), so hint mode
+    # and exam / assignment questions (integrity guard) have none
+    if answer_mode_for(user) == "hints" or integrity_check(req.question)[0]:
         return {"image": None}
     try:
         result = make_plot(req.question)
@@ -766,10 +821,101 @@ def check_answer(req: VerifyRequest, user=Depends(current_user)):
     """Checks a Normal-mode answer with an exact tool (see verify.py). No AI, no API key.
     Returns {"status": "verified" | "mismatch" | "computed" | "unchecked", ...}."""
     PLOTS_PER_MINUTE.hit(user["id"])
-    # The check shows the result, so hint mode never gets one
-    if answer_mode_for(user) == "hints":
+    # The check shows the result, so hint mode and exam / assignment questions never get one
+    if answer_mode_for(user) == "hints" or integrity_check(req.question)[0]:
         return {"status": "unchecked"}
-    return verify(req.subject, req.question, req.answer)
+    return verify(req.subject, req.question, req.answer, from_file=req.from_file)
+
+
+# ---------- Mistake diagnosis: "Check my working" ----------
+class DiagnoseRequest(BaseModel):
+    subject: str = Field(max_length=40)
+    problem: str = Field(default="", max_length=MAX_QUESTION)  # the question the working is for
+    working: str = Field(default="", max_length=6000)         # the student's steps, one per line
+    image: Optional[Photo] = None                              # or a photo of the handwritten working
+    chat_id: Optional[int] = None
+    model: str = DEFAULT_GEMINI_MODEL
+    backup_model: str = DEFAULT_GROQ_MODEL
+    primary: Literal["gemini", "groq"] = "gemini"
+
+
+# Reading handwritten working from a photo (Gemini only). The model copies, it doesn't correct.
+TRANSCRIBE_RULES = (
+    "The photo shows a student's handwritten working for a {subject} problem. Copy the working exactly as written, "
+    "one step per line, in plain text maths (x^2, sqrt(x), sin(x), pi; for logic use ' for NOT, + for OR, letters side by "
+    "side for AND; for quantum states write kets like |01>). Do NOT correct mistakes, do NOT add or skip steps, "
+    "and do NOT solve anything. Reply with only the lines of working, nothing else."
+)
+# Why is the wrong step wrong? A short AI explanation that never gives the final answer.
+EXPLAIN_RULES = (
+    "A student solved this problem: {problem}\n"
+    "Their working, one step per line:\n{working}\n"
+    "An exact checker ({tool}) found that step {n} is the first wrong step. Checker's note: {note}\n"
+    "In at most three short sentences, explain the most likely mistake in step {n} and how to fix it. "
+    "Do NOT write the final answer or the corrected final result, and do not redo the later steps. "
+    "Write maths in LaTeX inside $...$."
+)
+SUBJECT_WORDS = {"maths": "maths", "digital_logic": "digital logic", "quantum": "quantum computing"}
+
+
+def _ai_text(req, prompt, photo=None):
+    first, rest, _ = start_answer(req, prompt, photo)
+    return (first + "".join(rest)).strip()
+
+
+@app.post("/diagnose")
+def diagnose_working(req: DiagnoseRequest, user=Depends(current_user)):
+    """Checks a student's own worked solution step by step with the exact tools (diagnose.py),
+    and points at the first wrong step. The result is saved in the chat, and counts as
+    "the student tried" for the Show full answer button."""
+    if req.subject not in SUBJECT_PROMPTS:
+        raise HTTPException(status_code=400, detail="Unknown subject")
+    check_models(req)
+    PLOTS_PER_MINUTE.hit(user["id"])
+    photo = read_photo(req.image)
+    working = req.working.strip()
+    transcribed = ""
+    if photo and not working:
+        if not GEMINI_API_KEY:
+            raise HTTPException(status_code=503, detail="Reading a photo needs the Gemini key, and the server doesn't have one. "
+                                "Type your working instead.")
+        count_ai_call(user)
+        text = _ai_text(req, TRANSCRIBE_RULES.format(subject=SUBJECT_WORDS[req.subject]), photo)
+        working = transcribed = re.sub(r"```\w*", "", text).strip()[:6000]
+    if not working:
+        raise HTTPException(status_code=400, detail="Write your working first, one step per line.")
+
+    result = diagnose(req.subject, req.problem, working)
+    if result is None or not result["steps"] and req.subject != "quantum":
+        raise HTTPException(status_code=400, detail="We couldn't read your working. Write one step per line, like 2x + 3 = 7.")
+
+    # A short explanation of the first mistake, when the server has an AI key (skipped if anything fails)
+    result["explanation"] = ""
+    wrong = next((s for s in result["steps"] if s["status"] == "wrong"), None)
+    if wrong and (GEMINI_API_KEY or GROQ_API_KEY):
+        numbered = "\n".join(f"{s['n']}. {s['text']}" for s in result["steps"])
+        try:
+            count_ai_call(user)
+            result["explanation"] = _ai_text(req, "\n\n".join([
+                SUBJECT_PROMPTS[req.subject],
+                EXPLAIN_RULES.format(problem=req.problem or "(not given)", working=numbered, tool=result["tool"],
+                                     n=wrong["n"], note=wrong["note"]),
+            ]))[:1200]
+        except Exception as e:
+            print(f"[diagnose] no explanation: {scrub(e)[:120]}", flush=True)
+    result["transcribed"] = transcribed
+
+    # Saved in the chat: the working (as the student's attempt) and the result
+    chat_id = usable_chat(user, req.chat_id, req.subject, check_file=False)
+    if not chat_id:
+        chat_id = new_chat(user, req.subject, req.problem or working.splitlines()[0])
+    title = f"✍️ My working{' for: ' + req.problem.strip() if req.problem.strip() else ''}"
+    save_message(chat_id, "user", f"{title}\n\n{working}", "attempt")
+    save_message(chat_id, "ai", diagnosis_markdown(result), "diagnosis", result["tool"])
+    log_activity(user, "working", req.subject, "diagnosis", req.problem or working)
+    result["markdown"] = diagnosis_markdown(result)
+    result["chat_id"] = chat_id
+    return result
 
 
 # ---------- The website ----------

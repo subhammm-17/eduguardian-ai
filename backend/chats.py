@@ -114,6 +114,31 @@ def history_for(chat_id, limit):
     return [(r["role"], r["content"]) for r in reversed(rows)]
 
 
+def chat_modes(chat_id):
+    """[(role, mode), ...] of every message in a chat, oldest first. main.py uses it to see whether
+    the integrity guard is on for this chat, and whether the student has tried the problem yet."""
+    if not chat_id:
+        return []
+    with _db() as conn:
+        rows = conn.execute("SELECT role, mode FROM chat_messages WHERE chat_id = ? ORDER BY id", (chat_id,)).fetchall()
+    return [(r["role"], r["mode"]) for r in rows]
+
+
+def tried_yet(chat_id):
+    """True once the student has tried the problem in this chat: they checked their own working
+    ("Check my working"), or they wrote back after a Socratic answer or a hint.
+    Only then can the full answer be shown (the "Show full answer" button)."""
+    guidance = False
+    for role, mode in chat_modes(chat_id):
+        if role == "user" and mode == "attempt":
+            return True
+        if role == "hint" or (role == "ai" and mode in ("socratic", "diagnosis")):
+            guidance = True
+        elif role == "user" and guidance:
+            return True
+    return False
+
+
 def save_message(chat_id, role, content, mode="", answered_by="", level=0):
     content = content[:MAX_SAVED_TEXT]
     if not content.strip():

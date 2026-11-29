@@ -42,17 +42,22 @@ TIME_LIMIT = 6  # seconds
 POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
 
-def _check_block(answer):
-    """Finds the ```check block at the end of an answer. Returns {"solve": "...", "answer": "..."}."""
-    blocks = re.findall(r"```check\s*\n(.*?)```", answer or "", flags=re.S)
-    if not blocks:
-        return None
-    fields = {}
-    for line in blocks[-1].splitlines():
-        if ":" in line:
-            key, value = line.split(":", 1)
-            fields[key.strip().lower()] = value.strip()
-    return fields or None
+MAX_PARTS = 4  # an answer with parts (a), (b), ... can have one check block per part
+
+
+def _check_blocks(answer):
+    """Finds the ```check blocks in an answer (at most MAX_PARTS, one per part).
+    Returns a list like [{"solve": "...", "answer": "..."}]."""
+    found = []
+    for block in re.findall(r"```check\s*\n(.*?)```", answer or "", flags=re.S)[-MAX_PARTS:]:
+        fields = {}
+        for line in block.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key.strip().lower()] = value.strip()
+        if fields:
+            found.append(fields)
+    return found
 
 
 def _plain(text):
@@ -539,30 +544,93 @@ TOOL_NAMES = {"maths": "SymPy", "digital_logic": "the truth-table engine", "quan
 
 
 def _run(subject, question, answer):
-    fields = _check_block(answer)
-    result = None
-    if fields:
+    """Checks every check block. Returns a list of results (empty when nothing could be checked)."""
+    results = []
+    for fields in _check_blocks(answer):
         try:
             result = CHECKERS[subject](fields, question)
         except Exception as e:
             print(f"[verify] {subject} check failed: {e}", flush=True)
-    if result is None and subject == "maths":
-        result = maths_from_question(question)
-    return result
+            result = None
+        if result:
+            results.append(result)
+    if not results and subject == "maths":
+        found = maths_from_question(question)
+        if found:
+            results.append(found)
+    return results
 
 
-def verify(subject, question, answer):
-    """Returns {"status": "verified" | "mismatch" | "computed" | "unchecked", "tool": ..., ...}.
-    verified: the tool agrees with the model. mismatch: it doesn't.
+def _status(ok):
+    return "verified" if ok is True else "mismatch" if ok is False else "computed"
+
+
+# ---------- Confidence score ----------
+# How sure can the student be? Worked out from what the exact tools could check,
+# so it is never a guess by the AI about itself.
+LEVELS = {"high": "High confidence", "medium": "Medium confidence", "low": "Low confidence", "unverified": "Not verified"}
+
+
+def confidence(parts, tool, answer="", from_file=False):
+    """parts: [{"task", "status"}] from the checks. Returns
+    {"level", "label", "score" (0-100), "items": [{"state", "text"}]}: the list says which parts
+    were checked by a tool and which were not."""
+    items = []
+    for p in parts:
+        task = p["task"]
+        if p["status"] == "verified":
+            items.append({"state": "verified", "text": f"{task}: {tool} got the same result."})
+        elif p["status"] == "mismatch":
+            items.append({"state": "mismatch", "text": f"{task}: {tool} got a different result."})
+        else:
+            items.append({"state": "computed", "text": f"{task}: {tool} worked it out, but the answer's form couldn't be compared."})
+    verified = sum(p["status"] == "verified" for p in parts)
+    wrong = sum(p["status"] == "mismatch" for p in parts)
+    computed = len(parts) - verified - wrong
+    if wrong:
+        level, score = "low", max(10, 40 - 15 * wrong)
+    elif verified and not computed:
+        level, score = "high", 95
+    elif verified:
+        level, score = "medium", 75
+    elif computed:
+        level, score = "medium", 60
+    else:
+        level, score = "unverified", 40
+        items.append({"state": "unchecked", "text": "There is no single result here that an exact tool could check."})
+    # Answers from an uploaded file: do they point to its pages?
+    if from_file:
+        pages = sorted(set(re.findall(r"\[p\.\s*(\d+)\]", answer or "")), key=int)
+        if re.search(r"isn.t covered in your file", answer or "", flags=re.I):
+            items.append({"state": "unchecked", "text": "Your file doesn't cover this, so the answer uses general knowledge."})
+        elif pages:
+            score = min(99, score + 5)
+            items.append({"state": "cited", "text": "Follows your file: " + ", ".join(f"p. {n}" for n in pages[:8]) + "."})
+        else:
+            items.append({"state": "unchecked", "text": "Doesn't point to pages in your file."})
+    items.append({"state": "unchecked", "text": "The explanation in words is written by the AI and is not checked by a tool."})
+    return {"level": level, "label": LEVELS[level], "score": score, "items": items}
+
+
+def verify(subject, question, answer, from_file=False):
+    """Returns {"status": "verified" | "mismatch" | "computed" | "unchecked", "tool": ..., "parts": [...],
+    "confidence": {...}, plus task / result / table / kmap / circuit of the main part}.
+    verified: the tool agrees with the model (every part). mismatch: it doesn't (in at least one part).
     computed: the tool worked the problem out, but the model's answer couldn't be compared."""
     if subject not in CHECKERS:
         return {"status": "unchecked"}
     try:
-        result = POOL.submit(_run, subject, question, answer).result(timeout=TIME_LIMIT)
+        results = POOL.submit(_run, subject, question, answer).result(timeout=TIME_LIMIT)
     except Exception:
-        result = None
-    if not result:
-        return {"status": "unchecked"}
-    ok = result.pop("ok")
-    status = "verified" if ok is True else "mismatch" if ok is False else "computed"
-    return {"status": status, "tool": TOOL_NAMES[subject], **result}
+        results = []
+    tool = TOOL_NAMES[subject]
+    for r in results:
+        r["status"] = _status(r.pop("ok"))
+    conf = confidence(results, tool, answer, from_file)
+    if not results:
+        return {"status": "unchecked", "tool": tool, "parts": [], "confidence": conf}
+    states = [r["status"] for r in results]
+    status = "mismatch" if "mismatch" in states else "verified" if all(s == "verified" for s in states) else "computed"
+    # The main part (its drawing and table are shown first): the first wrong one, else the first
+    main = next((r for r in results if r["status"] == "mismatch"), results[0])
+    return {**main, "status": status, "tool": tool, "parts": results, "confidence": conf}

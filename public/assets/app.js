@@ -8,13 +8,13 @@
 // templates, starter flashcard decks and the practice quiz questions).
 // Parental controls: a linked parent can turn on hint mode (checked by the server),
 // and sees this student's plan, roadmap, quizzes and flashcards on the parent dashboard.
-import * as api from "./api.js?v=18";
+import * as api from "./api.js?v=19";
 import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
-} from "./fixtures.js?v=18";
-import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=18";
-import { circuitSvg } from "./circuits.js?v=18";
+} from "./fixtures.js?v=19";
+import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=19";
+import { circuitSvg } from "./circuits.js?v=19";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -24,8 +24,9 @@ const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const state = {
   subject: "maths",
   model: "gemini",
-  mode: "normal",
-  history: [], // { role: "user" | "ai", text } of the chat on screen (the server keeps the saved copy)
+  mode: "socratic", // Socratic first: guiding questions, then the full answer once you have tried
+  history: [], // { role: "user" | "ai" | "hint", text, mode } of the chat on screen (the server keeps the saved copy)
+  integrity: "", // why the integrity guard is on for the chat on screen ("" when it is off)
   chatId: null, // the saved chat on screen; null until the first answer of a new chat
   file: null, // { id, name, subject } when answers should follow an uploaded syllabus file
   convo: 0, // goes up with every new conversation, so a late answer can't change the new one
@@ -48,6 +49,8 @@ const CALLOUTS = {
   example: { label: "Example", icon: '<path d="m5 12 5 5 9-10"/>' },
   tip: { label: "Tip", icon: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z"/>' },
   mistake: { label: "Common mistake", icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>' },
+  // Under a checked working (Check my working): the AI's short "why" for the first wrong step
+  why: { label: "Why this step is wrong", icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>' },
 };
 
 function callouts(html) {
@@ -668,7 +671,7 @@ function initHome() {
 
 const MODE_DESC = {
   normal: "Full explanations with worked solutions.",
-  socratic: "Guiding questions and hints. The final answer is never given.",
+  socratic: "Guiding questions first. Try the problem, then you can see the full answer.",
   guided: "Hint mode is on (set by your parent or teacher): you get the idea, hints and partial steps, and you finish the last step.",
 };
 
@@ -677,18 +680,54 @@ function renderSuggestions() {
     .map((s) => `<button type="button" class="btn suggestion">${escapeHtml(s)}</button>`).join("");
 }
 
-function setMode(mode) {
+// Your last choice of Normal or Socratic is remembered in this browser (Socratic for new students)
+const MODE_KEY = "eduguardian_mode";
+function savedMode() {
+  try { return localStorage.getItem(MODE_KEY) === "normal" ? "normal" : "socratic"; } catch (e) { return "socratic"; }
+}
+
+function setMode(mode, remember = false) {
   state.mode = mode;
+  if (remember) { try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* private window: not remembered */ } }
   $$("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   // In hint mode the "Normal" button becomes "Hint mode": the server never sends full answers
   const guided = state.hintLocked && mode === "normal";
   $('[data-mode="normal"]').textContent = state.hintLocked ? "Hint mode" : "Normal";
   $("#hint-lock").hidden = !state.hintLocked;
   $("#mode-desc").textContent = MODE_DESC[guided ? "guided" : mode];
-  $("#hints").hidden = mode !== "socratic";
+  $("#hint-ladder").hidden = mode !== "socratic";
   // Exam styles only make sense when full answers are allowed
   $("#style-pick").hidden = mode !== "normal" || state.hintLocked;
+  updateReveal();
   renderSources(); // also sets the question box's placeholder
+}
+
+// Have you tried the problem in this chat? The same rule as tried_yet() in backend/chats.py:
+// you checked your working, or you wrote back after a Socratic answer or a hint.
+function triedYet() {
+  let guidance = false;
+  for (const m of state.history) {
+    if (m.role === "user" && m.mode === "attempt") return true;
+    if (m.role === "hint" || (m.role === "ai" && (m.mode === "socratic" || m.mode === "diagnosis"))) guidance = true;
+    else if (m.role === "user" && guidance) return true;
+  }
+  return false;
+}
+
+// "Show full answer": Socratic mode only, and not when hint mode or the integrity guard is on.
+// It can be pressed once you have tried.
+function updateReveal() {
+  const btn = $("#reveal-btn");
+  btn.hidden = state.mode !== "socratic" || state.hintLocked || Boolean(state.integrity);
+  const tried = triedYet();
+  btn.disabled = !tried || state.busy;
+  btn.title = tried ? "See the complete worked solution, checked by our exact tools"
+    : "Try it first: write your attempt, ask for a hint or check your working";
+}
+
+// The first question of the chat on screen (the problem you are working on)
+function currentProblem() {
+  return state.history.find((m) => m.role === "user" && m.mode !== "attempt")?.text || "";
 }
 
 function resetHints() {
@@ -763,13 +802,18 @@ function hintHtml(level, text) {
 
 const STYLE_BADGES = { steps: "Step by step", "2mark": "2-mark answer", "10mark": "10-mark answer" };
 
-function metaBadges({ socratic, guided, verified, by, file, style }) {
+function metaBadges({ socratic, guided, verified, by, file, style, mode }) {
   let html = `<span class="badge">${subjectName(state.subject)}</span>`;
   if (STYLE_BADGES[style]) html += `<span class="badge">${STYLE_BADGES[style]}</span>`;
   if (file) html += `<span class="badge badge-accent" title="This answer follows your uploaded file">From ${escapeHtml(file)}</span>`;
   if (socratic) html += `<span class="badge badge-accent">Socratic</span>`;
   if (guided) html += `<span class="badge badge-warn" title="Set by your parent">Hint mode</span>`;
+  if (mode === "integrity") html += `<span class="badge badge-warn" title="This looks like an exam or assignment question">Integrity guard · hints only</span>`;
+  if (mode === "reveal") html += `<span class="badge badge-accent">Full answer, after your try</span>`;
+  if (mode === "diagnosis") html += `<span class="badge badge-accent">Your working, checked</span>`;
   if (verified) html += `<span class="badge badge-success" title="Result checked with the SymPy solver">${ICON_CHECK}Verified</span>`;
+  // A checked working is checked by an exact tool, not written by an AI model
+  if (mode === "diagnosis") return html + `<span class="by">Checked by ${escapeHtml((by || "our exact tools").replace(/^the /, ""))}</span>`;
   return html + `<span class="by">Answered by ${escapeHtml(modelLabel(by))}</span>`;
 }
 
@@ -802,6 +846,28 @@ async function addPlot(msg, question) {
   }
 }
 
+// The integrity guard is on: say why, and what the student can do instead
+function integrityNote(reason) {
+  return `<aside class="callout callout-integrity" role="note"><div class="callout-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>Integrity guard</div>
+    <p>${escapeHtml(reason || "This looks like an exam or assignment question.")} So you get hints and guiding questions, not the final answer. Try it yourself, then press <strong>Check my working</strong> to find any mistake.</p></aside>`;
+}
+
+// The confidence score (confidence() in backend/verify.py): how sure you can be, worked out from
+// what the exact tools checked. The list says which parts were checked and which were not.
+const CONF_ICONS = { verified: "✓", cited: "✓", mismatch: "✗", computed: "~", unchecked: "○" };
+function confidenceBox(c) {
+  const box = document.createElement("div");
+  box.className = `confidence conf-${c.level}`;
+  box.innerHTML = `
+    <div class="conf-head">
+      <strong>${escapeHtml(c.label)}</strong>
+      <span class="conf-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Number(c.score)}" aria-label="Confidence score"><span style="width:${Number(c.score)}%"></span></span>
+      <span class="small muted">${Number(c.score)} / 100</span>
+    </div>
+    <ul class="conf-list">${c.items.map((i) => `<li class="conf-${escapeHtml(i.state)}"><span class="conf-icon" aria-hidden="true">${CONF_ICONS[i.state] || "○"}</span><span>${rich(i.text, true)}</span></li>`).join("")}</ul>`;
+  return box;
+}
+
 // Checks a Normal-mode answer with an exact tool (backend/verify.py) and shows the result
 // under the answer: a "Verified" badge when the tool agrees, a warning when it doesn't.
 const VERIFY_TEXT = {
@@ -809,13 +875,14 @@ const VERIFY_TEXT = {
   mismatch: ["Check this answer", "badge-warn", "got a different result. Look again at the steps above."],
   computed: ["Solver result", "", "worked this out on its own. Compare it with the answer above."],
 };
-async function addVerification(msg, subject, question, answer) {
+async function addVerification(msg, subject, question, answer, fromFile = false) {
   let data;
   try {
-    data = await api.verifyAnswer(subject, question, answer);
+    data = await api.verifyAnswer(subject, question, answer, fromFile);
   } catch (e) {
     return; // no check is not worth an error message
   }
+  if (data.confidence) msg.append(confidenceBox(data.confidence));
   const text = VERIFY_TEXT[data.status];
   if (!text) return;
   if (data.status === "verified") {
@@ -838,7 +905,8 @@ async function addVerification(msg, subject, question, answer) {
   box.innerHTML = `
     <summary><span class="badge ${text[1]}">${data.status === "verified" ? ICON_CHECK : ""}${text[0]}</span>
       <span class="muted small">${escapeHtml(data.tool.replace(/^./, (c) => c.toUpperCase()))} ${text[2]}</span></summary>
-    <div class="prose">${rich(`${data.task}\n\n**Result:** ${data.result}${data.table ? "\n\n" + data.table : ""}`)}</div>`;
+    <div class="prose">${rich((data.parts?.length ? data.parts : [data]).map((p) =>
+      `${p.task}\n\n**Result:** ${p.result}${p.table ? "\n\n" + p.table : ""}`).join("\n\n---\n\n"))}</div>`;
   msg.append(box);
 }
 
@@ -853,20 +921,24 @@ function addBlochIfMissing(prose, question, answer) {
   prose.append(fig);
 }
 
-async function ask(text) {
+// reveal: the "Show full answer" button (Socratic mode, after you tried)
+async function ask(text, { reveal = false } = {}) {
   if (state.busy || !text.trim()) return;
   state.busy = true;
   $("#send").disabled = true;
+  $("#reveal-btn").disabled = true;
   $("#ask-empty")?.remove();
   $("#clear-chat").hidden = false;
 
   const sentPhoto = photo;
   showPhoto(null);
   const style = state.mode === "normal" && !state.hintLocked ? $("#answer-style").value : "standard";
+  const problem = currentProblem() || text; // what a full answer is checked against
   addUserMessage(text, sentPhoto?.url);
   state.history.push({ role: "user", text });
 
-  const socratic = state.mode === "socratic";
+  const askMode = reveal ? "reveal" : state.mode;
+  const socratic = askMode === "socratic";
   const subject = state.subject;
   const file = state.file;
   const convo = state.convo; // if a new conversation starts meanwhile, this answer stays in the old one
@@ -879,9 +951,9 @@ async function ask(text) {
   let prose = null;
   try {
     // The server keeps the earlier messages of chat_id, and saves this question and answer there
-    const { text: answer, answeredBy, mode } = await api.askStream(
+    const { text: answer, answeredBy, mode, integrity } = await api.askStream(
       {
-        subject, question: text, mode: state.mode, primary: state.model, chat_id: state.chatId, file_id: file?.id ?? null,
+        subject, question: text, mode: askMode, primary: state.model, chat_id: state.chatId, file_id: file?.id ?? null,
         style, image: sentPhoto ? { mime: sentPhoto.mime, data: sentPhoto.data } : null,
       },
       (soFar) => {
@@ -904,11 +976,19 @@ async function ask(text) {
     // The server says "guided" when a parent turned on hint mode (even if this page didn't know yet)
     const guided = mode === "guided";
     if (guided && !state.hintLocked) { state.hintLocked = true; setMode(state.mode); }
-    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name, style: guided ? "" : style });
-    if (state.convo === convo) state.history.push({ role: "ai", text: answer, socratic: socratic || guided });
-    // Graphs appear only in Normal mode, where giving the answer is allowed.
-    if (!socratic && !guided) await addVerification(msg, subject, text, answer);
-    if (!socratic && !guided && subject === "maths" && !sentPhoto) await addPlot(msg, text);
+    // The integrity guard: an exam or assignment question gets hints only (backend/integrity.py)
+    const guarded = mode === "integrity";
+    if (guarded) {
+      prose.insertAdjacentHTML("beforebegin", integrityNote(integrity));
+      if (state.convo === convo) state.integrity = integrity || "on";
+    }
+    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name, style: guided || guarded ? "" : style, mode });
+    if (state.convo === convo) state.history.push({ role: "ai", text: answer, mode });
+    // Checks, the confidence score and graphs only for full answers (Normal mode or after your try)
+    const full = mode === "normal" || mode === "reveal";
+    const checkAgainst = mode === "reveal" ? problem : text;
+    if (full) await addVerification(msg, subject, checkAgainst, answer, Boolean(file));
+    if (full && subject === "maths" && !sentPhoto) await addPlot(msg, checkAgainst);
     if (subject === "quantum") addBlochIfMissing(prose, text, answer);
   } catch (err) {
     if (err.status === 401) return backToLogin();
@@ -919,6 +999,7 @@ async function ask(text) {
   } finally {
     state.busy = false;
     $("#send").disabled = false;
+    updateReveal();
     msg.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 }
@@ -957,6 +1038,7 @@ async function showHint(level) {
       msg.before(userBubble(question));
       $("#question").value = "";
     }
+    state.history.push({ role: "hint", text: data.hint });
   } catch (err) {
     if (err.status === 401) return backToLogin();
     msg.remove();
@@ -965,6 +1047,7 @@ async function showHint(level) {
     state.busy = false;
     // Only the next hint can be clicked (or the same one again after an error)
     $$("[data-hint]").forEach((b, i) => (b.disabled = i !== state.hintLevel));
+    updateReveal();
     msg.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 }
@@ -974,7 +1057,9 @@ function newConversation() {
   state.convo++;
   state.chatId = null;
   state.history = [];
+  state.integrity = "";
   resetHints();
+  updateReveal();
   renderSources();
   $("#thread").innerHTML = `
     <div class="empty" id="ask-empty">
@@ -986,21 +1071,110 @@ function newConversation() {
   $("#clear-chat").hidden = true;
 }
 
+/* ---------- Ask: Check my working (mistake diagnosis) ---------- */
+
+// The photo of your working, waiting to be sent: { mime, data, url }
+let workPhoto = null;
+
+function openCheckWork() {
+  if (state.busy) return toast("Please wait until the current answer is finished.");
+  const typed = $("#question").value.trim();
+  // The problem: the chat's question, else what is typed in the box
+  $("#work-problem").value = currentProblem() || typed;
+  $("#work-help").textContent = state.subject === "quantum"
+    ? "Write the circuit as the problem (like H 0; CNOT 0 1), then your state after each gate, one per line, like 1/sqrt(2)(|00> + |10>). The simulator finds the first wrong step."
+    : "Write your solution one step per line. Each step is checked with an exact tool, and we show the first step that goes wrong. The answer is not given away.";
+  $("#work-dialog").showModal();
+  ($("#work-problem").value ? $("#work-steps") : $("#work-problem")).focus();
+}
+
+async function checkWork(e) {
+  e.preventDefault();
+  const problem = $("#work-problem").value.trim();
+  const working = $("#work-steps").value.trim();
+  if (!working && !workPhoto) return toast("Write your working first, one step per line (or add a photo).");
+  const button = $("#work-submit");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const convo = state.convo;
+  try {
+    const data = await api.diagnose({
+      subject: state.subject, problem, working, chat_id: state.chatId, primary: state.model,
+      image: workPhoto && !working ? { mime: workPhoto.mime, data: workPhoto.data } : null,
+    });
+    $("#work-dialog").close();
+    if (state.convo !== convo) return;
+    $("#ask-empty")?.remove();
+    $("#clear-chat").hidden = false;
+    if (data.chat_id) state.chatId = data.chat_id;
+    const shown = data.transcribed || working;
+    const label = `✍️ My working${problem ? ` for: ${problem}` : ""}\n\n${shown}`;
+    if (!state.history.length && problem) state.history.push({ role: "user", text: problem, mode: "" });
+    addUserMessage(label);
+    state.history.push({ role: "user", text: label, mode: "attempt" });
+    const msg = document.createElement("div");
+    msg.className = "msg msg-ai";
+    msg.innerHTML = `<div class="msg-meta">${metaBadges({ by: data.tool, mode: "diagnosis" })}</div><div class="prose">${rich(data.markdown)}</div>`;
+    if (data.transcribed) {
+      $(".prose", msg).insertAdjacentHTML("beforeend",
+        `<p class="small muted">We read your working from the photo. If a line was read wrongly, press Check my working, fix it and check again.</p>`);
+      $("#work-steps").value = data.transcribed; // ready to fix and check again
+    }
+    $("#thread").append(msg);
+    state.history.push({ role: "ai", text: data.markdown, mode: "diagnosis" });
+    msg.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    showWorkPhoto(null);
+    updateReveal();
+  } catch (err) {
+    if (err.status === 401) return backToLogin();
+    toast(err.message, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Check my working";
+  }
+}
+
+function showWorkPhoto(p) {
+  workPhoto = p;
+  $("#work-photo-name").textContent = p ? "Photo added. Leave the working box empty and press Check: we read the steps from it." : "";
+}
+
+function initCheckWork() {
+  $("#check-work-btn").addEventListener("click", openCheckWork);
+  $("#work-close").addEventListener("click", () => $("#work-dialog").close());
+  $("#work-form").addEventListener("submit", checkWork);
+  $("#work-photo-btn").addEventListener("click", () => $("#work-photo-input").click());
+  $("#work-photo-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) return toast("That photo is too big (more than 20 MB).", "error");
+    try {
+      showWorkPhoto(await shrinkPhoto(file));
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
 /* ---------- Ask: chat history ---------- */
 
 // Shows one saved answer the same way a new answer is shown
-function showSavedAnswer(m, question, fileName) {
+// question: the question it answered; problem: the chat's first question (a full answer is checked against it)
+function showSavedAnswer(m, question, fileName, problem = question) {
   const msg = document.createElement("div");
   msg.className = "msg msg-ai";
   if (m.role === "hint") {
     msg.innerHTML = hintHtml(m.level, m.content);
   } else {
     msg.innerHTML = `<div class="msg-meta">${metaBadges({
-      socratic: m.mode === "socratic", guided: m.mode === "guided", verified: false, by: m.answered_by, file: fileName,
+      socratic: m.mode === "socratic", guided: m.mode === "guided", verified: false, by: m.answered_by, file: fileName, mode: m.mode,
     })}</div><div class="prose">${rich(m.content)}</div>`;
+    if (m.mode === "integrity") $(".prose", msg).insertAdjacentHTML("beforebegin", integrityNote(""));
     if (state.subject === "quantum") addBlochIfMissing($(".prose", msg), question, m.content);
-    // Saved Normal answers are checked again (it takes a moment and needs no AI)
-    if (m.mode === "normal" && question) addVerification(msg, state.subject, question, m.content);
+    // Saved full answers are checked again (it takes a moment and needs no AI)
+    if (m.mode === "normal" && question) addVerification(msg, state.subject, question, m.content, Boolean(fileName));
+    if (m.mode === "reveal" && problem) addVerification(msg, state.subject, problem, m.content, Boolean(fileName));
   }
   $("#thread").append(msg);
 }
@@ -1032,12 +1206,14 @@ async function openChat(id) {
     if (m.role === "user") {
       question = m.content;
       addUserMessage(m.content);
-      state.history.push({ role: "user", text: m.content });
+      state.history.push({ role: "user", text: m.content, mode: m.mode });
     } else {
-      showSavedAnswer(m, question, chat.file_name);
-      if (m.role === "ai") state.history.push({ role: "ai", text: m.content });
+      showSavedAnswer(m, question, chat.file_name, currentProblem());
+      state.history.push({ role: m.role, text: m.content, mode: m.mode });
+      if (m.mode === "integrity") state.integrity = "on";
     }
   }
+  updateReveal();
   drawMermaid($("#thread"));
   if (location.hash !== "#ask") location.hash = "#ask";
   $("#thread").lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -1134,7 +1310,9 @@ function initAsk() {
   initTemplates();
   const input = $("#question");
 
-  $$("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  $$("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode, true)));
+  $("#reveal-btn").addEventListener("click", () => ask("Show me the full worked solution now.", { reveal: true }));
+  initCheckWork();
   $("#thread").addEventListener("click", (e) => {
     if (e.target.matches(".suggestion")) ask(e.target.textContent);
   });
@@ -2048,7 +2226,7 @@ initRoadmap();
 initSyllabus();
 initFamily();
 initClasses();
-setMode("normal");
+setMode(savedMode());
 loadFamily();
 loadStudy(); // your plan, roadmap, scores and recent chats (Home shows "Loading…" until then)
 window.addEventListener("hashchange", () => route(true));

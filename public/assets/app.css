@@ -538,3 +538,40 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
 .class-table tbody th { display: grid; gap: 2px; font-weight: 400; }
 .class-table td.low { color: var(--warn); font-weight: 600; }
 .table-note { padding: 10px 20px 16px; }
+
+/* ---------- Tutoring: Check my working, Show full answer, integrity guard, confidence ---------- */
+.hints .hint-ladder { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hints .hint-ladder[hidden] { display: none; }
+.hints .tutor-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.hints .tutor-actions [hidden] { display: none; }
+.work-form { display: grid; gap: 14px; }
+.work-steps { font-family: var(--font-mono, monospace); font-size: 14px; min-height: 150px; }
+.work-photo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dialog-actions { display: flex; justify-content: flex-end; }
+.callout-why { --c: var(--warn); }
+.callout-integrity { --c: var(--warn); margin-bottom: 12px; }
+/* The confidence score under a full answer (confidence() in backend/verify.py) */
+.confidence {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  --c: var(--muted);
+}
+.conf-high { --c: var(--success); }
+.conf-medium { --c: var(--highlight); }
+.conf-low { --c: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.conf-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.conf-head strong { color: var(--c); font-size: 14px; }
+.conf-meter { flex: 0 1 140px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.conf-meter > span { display: block; height: 100%; background: var(--c); }
+.conf-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.conf-list li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; color: var(--muted); }
+.conf-list .conf-verified, .conf-list .conf-cited, .conf-list .conf-mismatch { color: var(--text); }
+.conf-icon { font-weight: 700; text-align: center; }
+.conf-verified .conf-icon, .conf-cited .conf-icon { color: var(--success); }
+.conf-mismatch .conf-icon { color: var(--warn); }
+@media (max-width: 760px) {
+  .hints .tutor-actions { margin-left: 0; }
+}
