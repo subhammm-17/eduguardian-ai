@@ -104,15 +104,19 @@ export async function me() {
 
 // Streams an answer. onStart(chatId) is called once the answer starts, and
 // onText(fullTextSoFar) each time new words arrive.
-// Returns { text, answeredBy, mode, chatId } when the answer is complete.
+// Returns { text, answeredBy, mode, chatId, integrity } when the answer is complete.
 // body: { subject, question, mode, primary, chat_id, file_id }
+// mode is "normal", "socratic" or "reveal" (the full answer, allowed once the student tried).
 // The server saves the question and answer in chat chatId (a new chat when chat_id is empty,
 // or when the subject or file changed).
 export async function askStream(body, onText, onStart = () => {}) {
   const res = await call("/ask/stream", { method: "POST", body });
   const answeredBy = res.headers.get("X-Answered-By") || "";
-  // "guided" when a parent turned on hint mode for this student
+  // "guided" when a parent turned on hint mode for this student,
+  // "integrity" when the question looks like an exam or assignment question (hints only)
   const mode = res.headers.get("X-Answer-Mode") || body.mode;
+  let integrity = "";
+  try { integrity = decodeURIComponent(res.headers.get("X-Integrity") || ""); } catch (e) { /* not worth an error */ }
   const chatId = Number(res.headers.get("X-Chat-Id")) || null;
   onStart(chatId);
   const reader = res.body.getReader();
@@ -124,7 +128,7 @@ export async function askStream(body, onText, onStart = () => {}) {
     text += decoder.decode(value, { stream: true });
     onText(text);
   }
-  return { text, answeredBy, mode, chatId };
+  return { text, answeredBy, mode, chatId, integrity };
 }
 
 // One rung of the hint ladder. level is 1, 2 or 3. The hint is saved in chat chat_id.
@@ -179,9 +183,18 @@ export async function getPlot(question) {
 }
 
 // Checks a Normal-mode answer with SymPy / the truth-table engine / the quantum simulator.
-// Returns {status: "verified" | "mismatch" | "computed" | "unchecked", tool, task, result, table}.
-export async function verifyAnswer(subject, question, answer) {
-  return (await call("/verify", { method: "POST", body: { subject, question, answer } })).json();
+// Returns {status: "verified" | "mismatch" | "computed" | "unchecked", tool, task, result, table,
+// parts: [...], confidence: {level, label, score, items}}.
+// fromFile: the answer came from an uploaded file (the confidence score looks for page numbers).
+export async function verifyAnswer(subject, question, answer, fromFile = false) {
+  return (await call("/verify", { method: "POST", body: { subject, question, answer, from_file: fromFile } })).json();
+}
+
+// "Check my working": finds the first wrong step in the student's own solution (backend/diagnose.py).
+// body: { subject, problem, working, image, chat_id, primary }
+// Returns { steps: [{n, text, status, note}], first_wrong, final_ok, summary, explanation, markdown, chat_id, transcribed }.
+export async function diagnose(body) {
+  return (await call("/diagnose", { method: "POST", body })).json();
 }
 
 // Makes a quiz ({kind: "quiz"}) or a flashcard deck ({kind: "cards"}) about a topic with the AI.

@@ -2,8 +2,8 @@
 // A parent links a child with a one-time code, sees their progress,
 // and chooses how the AI answers them. All of it lives in backend/family.py
 // (the plan, quiz and flashcard numbers come from backend/study.py).
-import * as api from "./api.js?v=18";
-import { barChart, wireCharts } from "./figures.js?v=18";
+import * as api from "./api.js?v=19";
+import { barChart, wireCharts } from "./figures.js?v=19";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -38,7 +38,7 @@ function ago(seconds) {
 }
 
 const MODE_NAMES = { hints: "Hints and partial steps", direct: "Direct answers" };
-const KIND_NAMES = { question: "Question", hint: "Hint" };
+const KIND_NAMES = { question: "Question", hint: "Hint", working: "Checked their working" };
 
 /* ---------- Children list (tabs) ---------- */
 
@@ -130,7 +130,7 @@ function renderChild(c) {
   $("#c-recent").innerHTML = c.recent.length
     ? c.recent.map((q) => `
       <li><span class="q">${escapeHtml(q.text)}</span>
-        <span class="muted small">${KIND_NAMES[q.kind] || q.kind} · ${escapeHtml(q.subject)}${q.mode === "guided" ? " · answered with hints" : ""} · ${ago(q.at)}</span></li>`).join("")
+        <span class="muted small">${KIND_NAMES[q.kind] || q.kind} · ${escapeHtml(q.subject)}${q.mode === "guided" ? " · answered with hints" : q.mode === "integrity" ? " · looked like an exam or assignment, so hints only" : ""} · ${ago(q.at)}</span></li>`).join("")
     : `<li><span class="muted small">No questions yet.</span></li>`;
 }
 

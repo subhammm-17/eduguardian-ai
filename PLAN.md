@@ -19,6 +19,7 @@ The project runs on FastAPI (Python) + plain HTML/JS, hosted on Render with a Ne
 - ✅ **Teacher view:** teacher accounts, classes with join codes, class dashboard (per-student progress, hard quiz topics), class-wide hint mode (`classes.py`, `teacher.html`).
 - ✅ **Richer answers:** K-maps and quantum circuit diagrams drawn from the exact tools, exam-style answers (step by step, 2-mark, 10-mark), photos of handwritten questions (Gemini only).
 - ✅ **Hosting and security:** Render + Neon, rate limits, CSP and security headers.
+- ✅ **Tutor, not answer machine:** Socratic mode by default with "Show full answer" only after the student tried (server-checked, `chats.tried_yet`); "Check my working" finds the first wrong step with the exact tools (`diagnose.py`); a confidence score on every full answer (`confidence()` in `verify.py`, one check block per part); an integrity guard that turns exam / assignment questions into hints only (`integrity.py`). Tests: `python test_tutor.py` (stand-in AI, no key).
 
 ## Next
 - **9. Polish:** print styles (export the roadmap and a chat as PDF), an accessibility pass, offline/error states.

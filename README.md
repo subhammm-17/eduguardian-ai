@@ -15,7 +15,10 @@ Live site (if it is running): https://eduguardian-ai-efw1.onrender.com
 | **Graphs and drawings** | Maths answers get an exact graph (roots, derivative, area under a curve). Digital-logic answers get a **Karnaugh map** with the groups of the simplest form circled. Quantum answers get a **circuit diagram** of the circuit the simulator ran. |
 | **Exam-style answers** | "Answer style" on the Ask page: Standard, Step by step, 2-mark (short) or 10-mark (exam layout with headings). |
 | **Photo of a question** | The camera button on the Ask page: send a photo of a handwritten or printed question (Gemini reads it). On a phone it opens the camera. |
-| **Socratic mode + hints** | Guiding questions instead of answers, and a 3-step hint ladder (nudge, method, first step). |
+| **Socratic mode first** | Ask starts in Socratic mode: guiding questions and a 3-step hint ladder (nudge, method, first step). Once you have tried (written your attempt, taken a hint or checked your working), **Show full answer** gives the complete, checked solution. The server enforces this, so the button can't be skipped. |
+| **Check my working** | Type (or photograph) your own solution, one step per line. SymPy, the truth-table engine or the quantum simulator checks every step and points at the **first wrong step** (for example "this step loses a solution", or an input where the truth table changes). The AI adds a short "why", never the final answer. |
+| **Confidence score** | Every full answer gets High / Medium / Low / Not verified with a score out of 100, worked out from the exact tools (not from the AI's opinion of itself). It lists which parts were checked, which disagreed, and that the explanation in words is not tool-checked. Answers from your notes also show the cited pages. |
+| **Integrity guard** | A question that looks pasted from an exam paper or assignment (marks like "(5 marks)", "Q3.", course outcomes like CO2, "due tomorrow", several numbered parts...) gets **hints only** for the rest of that chat, with the reason shown. No solver result or graph is given for it. Parents see these questions marked on their dashboard. |
 | **Syllabus** | Upload PDF or text notes, then "Ask from this file": answers follow your notes and cite pages like [p. 4]. |
 | **Study** | Flashcards with Leitner boxes and keyboard shortcuts. **Make a deck with AI** from any topic or from your notes (saved to your account). **Quizzes are written by the AI for your topic**; maths questions are checked with SymPy and any question the solver disagrees with is thrown away. |
 | **Roadmap** | A week-by-week plan that fits before your exam date, with ticks that count towards progress. |
@@ -101,27 +104,33 @@ the roadmap, syllabus uploads and the parent dashboard all work; only new AI ans
 cd backend
 source venv/Scripts/activate
 python test_verify.py
+python test_tutor.py
 ```
 
-Every line should say **PASS** (26 checks: right answers accepted, wrong ones caught, unsafe input refused).
-Useful numbers for the report.
+Every line should say **PASS**. `test_verify.py` has 26 checks (right answers accepted, wrong ones caught,
+unsafe input refused). `test_tutor.py` has 52 checks for Socratic mode, Check my working, the confidence score
+and the integrity guard; it uses a stand-in AI, so it needs no key. Useful numbers for the report.
 
 ## Try it (5-minute demo)
 
-1. Create an account, go to **Ask**, keep **Normal**, ask `Solve x^2 - 5x + 6 = 0`.
-   You get the answer, a graph, and a green **Verified** badge ("SymPy agrees with this answer").
-2. Switch the subject to **Digital logic** and ask `Simplify A'B + AB and show the truth table`.
+1. Create an account, go to **Ask** (it starts in **Socratic** mode) and ask `Solve x^2 - 5x + 6 = 0`.
+   You get guiding questions. Press **Check my working**, type `(x - 2)(x - 3) = 0` and `x = 3` on two lines:
+   step 2 is marked as the first mistake (a solution was lost). Now **Show full answer** works: you get the
+   solution, a graph, a green **Verified** badge and a **High confidence** score.
+2. Switch to **Normal** and paste `Q3. Solve x^2 - 5x + 6 = 0. (5 marks) CO2`: the **Integrity guard** says why
+   it only gives hints.
+3. Switch the subject to **Digital logic** and ask `Simplify A'B + AB and show the truth table`.
    Open the "Verified" box to see the truth table from the engine.
-3. Switch to **Quantum computing** and ask `What are the measurement probabilities of a Bell state made with H and CNOT?`.
-4. Go to **Study → Quiz**, type a topic like `Derivatives`, press **Generate quiz**.
-5. **Study → Flashcards → Make a new deck with AI**, topic `Karnaugh maps`.
-6. **Syllabus**: upload a PDF of your notes, press **Ask from this file**, ask about it.
-7. Pick **10-mark (exam)** under Answer style and ask `Explain Boolean algebra laws`.
-8. Press the **camera button** next to the question box and choose a photo of a written question, then **Send**.
-9. In a private window, create a **Teacher** account and make a class. As the student, open the account menu →
+4. Switch to **Quantum computing** and ask `What are the measurement probabilities of a Bell state made with H and CNOT?`.
+5. Go to **Study → Quiz**, type a topic like `Derivatives`, press **Generate quiz**.
+6. **Study → Flashcards → Make a new deck with AI**, topic `Karnaugh maps`.
+7. **Syllabus**: upload a PDF of your notes, press **Ask from this file**, ask about it.
+8. Pick **10-mark (exam)** under Answer style and ask `Explain Boolean algebra laws`.
+9. Press the **camera button** next to the question box and choose a photo of a written question, then **Send**.
+10. In a private window, create a **Teacher** account and make a class. As the student, open the account menu →
    **My classes** and type the code. Back as the teacher, you see the student, and you can tick
    **Hint mode for the whole class**.
-10. Account menu (round button, top right) → **Parent link** → make a code. In another browser
+11. Account menu (round button, top right) → **Parent link** → make a code. In another browser
    (or a private window), create a **Parent** account and type the code. Turn on hint mode and ask
    the same maths question again as the student: now you only get hints.
 
