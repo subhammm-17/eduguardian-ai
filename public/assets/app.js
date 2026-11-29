@@ -8,17 +8,16 @@
 // templates, starter flashcard decks and the practice quiz questions).
 // Parental controls: a linked parent can turn on hint mode (checked by the server),
 // and sees this student's plan, roadmap, quizzes and flashcards on the parent dashboard.
-import * as api from "./api.js?v=16";
+import * as api from "./api.js?v=17";
 import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
-} from "./fixtures.js?v=16";
-import { figure, answerFigure, lineChart, barChart, wireCharts } from "./figures.js?v=16";
-import { circuitSvg } from "./circuits.js?v=16";
+} from "./fixtures.js?v=17";
+import { figure, answerFigure, lineChart, barChart, wireCharts } from "./figures.js?v=17";
+import { circuitSvg } from "./circuits.js?v=17";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>';
 
@@ -99,7 +98,14 @@ function cutUnfinishedMath(text) {
   return open === -1 ? text : text.slice(0, open) + " …";
 }
 
+// The model ends checkable answers with a ```check block for verify.py.
+// Students never see it (also not while it is still being written).
+function hideCheckBlock(text) {
+  return String(text ?? "").replace(/\n?```check[\s\S]*?(```|$)/g, "");
+}
+
 function rich(md, inline = false, streaming = false) {
+  md = hideCheckBlock(md);
   if (!window.marked || !window.DOMPurify) return escapeHtml(md);
   const math = [];
   const stash = (t, display) => { math.push({ t: t.trim(), display }); return `@@M${math.length - 1}@@`; };
@@ -352,7 +358,7 @@ function route(focus = true) {
 
 // Loaded once when the page opens (loadStudy). Until then Home and Roadmap say
 // "Loading…" and nothing is saved, so an empty page can never overwrite your saved plan.
-const study = { loaded: false, failed: false, quizzes: [], cards: [], recentChats: [] };
+const study = { loaded: false, failed: false, quizzes: [], cards: [], recentChats: [], decks: [] };
 
 // Changes are saved a moment after the last edit, so ticking five tasks sends one request.
 const pendingSaves = {};
@@ -426,6 +432,8 @@ async function loadStudy() {
   study.quizzes = data.quizzes;
   study.cards = data.cards;
   study.recentChats = data.recent_chats;
+  study.decks = data.decks || [];
+  fillDecks();
   tasks = data.tasks ?? oldBrowserTasks();
   roadmap = data.roadmap ?? oldBrowserRoadmap();
   study.loaded = true;
@@ -739,6 +747,36 @@ async function addPlot(msg, question) {
   }
 }
 
+// Checks a Normal-mode answer with an exact tool (backend/verify.py) and shows the result
+// under the answer: a "Verified" badge when the tool agrees, a warning when it doesn't.
+const VERIFY_TEXT = {
+  verified: ["Verified", "badge-success", "agrees with this answer."],
+  mismatch: ["Check this answer", "badge-warn", "got a different result. Look again at the steps above."],
+  computed: ["Solver result", "", "worked this out on its own. Compare it with the answer above."],
+};
+async function addVerification(msg, subject, question, answer) {
+  let data;
+  try {
+    data = await api.verifyAnswer(subject, question, answer);
+  } catch (e) {
+    return; // no check is not worth an error message
+  }
+  const text = VERIFY_TEXT[data.status];
+  if (!text) return;
+  if (data.status === "verified") {
+    $(".msg-meta .by", msg)?.insertAdjacentHTML("beforebegin",
+      `<span class="badge badge-success" title="Checked with ${escapeHtml(data.tool)}">${ICON_CHECK}Verified</span>`);
+  }
+  const box = document.createElement("details");
+  box.className = `verify verify-${data.status}`;
+  box.open = data.status !== "verified"; // a warning is opened, so it gets read
+  box.innerHTML = `
+    <summary><span class="badge ${text[1]}">${data.status === "verified" ? ICON_CHECK : ""}${text[0]}</span>
+      <span class="muted small">${escapeHtml(data.tool.replace(/^./, (c) => c.toUpperCase()))} ${text[2]}</span></summary>
+    <div class="prose">${rich(`${data.task}\n\n**Result:** ${data.result}${data.table ? "\n\n" + data.table : ""}`)}</div>`;
+  msg.append(box);
+}
+
 // Questions about the Bloch sphere always get the drawing, even when the
 // model forgot to write a ```figure block (or wrote plain text instead).
 function addBlochIfMissing(prose, question, answer) {
@@ -792,13 +830,13 @@ async function ask(text) {
     prose.classList.remove("caret");
     prose.innerHTML = rich(answer || "*(The model sent an empty answer. Please try again.)*");
     drawMermaid(prose);
-    // Verified stays off until answer checking with SymPy is added (PLAN.md, milestone 4).
     // The server says "guided" when a parent turned on hint mode (even if this page didn't know yet)
     const guided = mode === "guided";
     if (guided && !state.hintLocked) { state.hintLocked = true; setMode(state.mode); }
     $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name });
     if (state.convo === convo) state.history.push({ role: "ai", text: answer, socratic: socratic || guided });
     // Graphs appear only in Normal mode, where giving the answer is allowed.
+    if (!socratic && !guided) await addVerification(msg, subject, text, answer);
     if (!socratic && !guided && subject === "maths") await addPlot(msg, text);
     if (subject === "quantum") addBlochIfMissing(prose, text, answer);
   } catch (err) {
@@ -889,6 +927,8 @@ function showSavedAnswer(m, question, fileName) {
       socratic: m.mode === "socratic", guided: m.mode === "guided", verified: false, by: m.answered_by, file: fileName,
     })}</div><div class="prose">${rich(m.content)}</div>`;
     if (state.subject === "quantum") addBlochIfMissing($(".prose", msg), question, m.content);
+    // Saved Normal answers are checked again (it takes a moment and needs no AI)
+    if (m.mode === "normal" && question) addVerification(msg, state.subject, question, m.content);
   }
   $("#thread").append(msg);
 }
@@ -1052,8 +1092,21 @@ function initAsk() {
 
 const cards = { deck: null, pos: 0, flipped: false, reviewed: 0, lastFlip: 0 };
 
+// Your AI-made decks (saved on the server) first, then the starter decks
+const allDecks = () => [...study.decks, ...DECKS];
+
+function fillDecks(selected = cards.deck?.id) {
+  const opt = (d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${d.cards.length} cards)</option>`;
+  $("#deck").innerHTML =
+    (study.decks.length ? `<optgroup label="Your decks">${study.decks.map(opt).join("")}</optgroup>` : "") +
+    `<optgroup label="Starter decks">${DECKS.map(opt).join("")}</optgroup>`;
+  if (selected && allDecks().some((d) => d.id === selected)) $("#deck").value = selected;
+}
+
 function loadDeck(id) {
-  const deck = DECKS.find((d) => d.id === id) || DECKS[0];
+  const deck = allDecks().find((d) => d.id === id) || DECKS[0];
+  $("#deck").value = deck.id;
+  $("#deck-delete").hidden = !study.decks.some((d) => d.id === deck.id);
   // Every card starts in box 1: the boxes show this session's progress, not sample numbers.
   cards.deck = { ...deck, cards: deck.cards.map((c) => ({ ...c, box: 1 })) };
   cards.pos = 0;
@@ -1142,10 +1195,60 @@ function sendReviews() {
   api.saveCardReviews(localDay(), count).catch(() => {}); // only the count is lost, the session still works
 }
 
+// The uploaded file chosen in a "From" drop-down (Study page), or null for general knowledge
+function chosenFile(select) {
+  return syllabusFiles.find((f) => String(f.id) === select.value) || null;
+}
+
+// Makes a new deck about a topic with the AI and opens it
+async function makeDeck(e) {
+  e.preventDefault();
+  const topic = $("#deck-topic").value.trim();
+  if (!topic) return $("#deck-topic").focus();
+  const file = chosenFile($("#deck-source"));
+  const button = $("#deck-make");
+  button.disabled = true;
+  button.textContent = "Making cards…";
+  try {
+    const { deck } = await api.generate({
+      kind: "cards", subject: state.subject, topic, count: Number($("#deck-count").value),
+      primary: state.model, file_id: file?.id ?? null,
+    });
+    study.decks = [deck, ...study.decks.filter((d) => d.id !== deck.id)];
+    fillDecks(deck.id);
+    loadDeck(deck.id);
+    $("#make-deck").open = false;
+    $("#deck-topic").value = "";
+    toast(`Your deck "${deck.name}" is ready (${deck.cards.length} cards).`);
+  } catch (err) {
+    if (err.status === 401) return backToLogin();
+    toast(err.message, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Make deck";
+  }
+}
+
+async function deleteDeck() {
+  const deck = cards.deck;
+  if (!deck || !study.decks.some((d) => d.id === deck.id)) return;
+  try {
+    await api.deleteDeck(deck.id);
+  } catch (err) {
+    if (err.status === 401) return backToLogin();
+    return toast(err.message, "error");
+  }
+  study.decks = study.decks.filter((d) => d.id !== deck.id);
+  fillDecks();
+  loadDeck(DECKS[0].id);
+  toast(`Deleted the deck "${deck.name}".`);
+}
+
 function initFlashcards() {
-  const opt = (d) => `<option value="${d.id}">${d.name} (${d.cards.length} cards)</option>`;
-  $("#deck").innerHTML = `<optgroup label="Starter decks">${DECKS.map(opt).join("")}</optgroup>`;
+  fillDecks();
   $("#deck").addEventListener("change", (e) => loadDeck(e.target.value));
+  $("#deck-form").addEventListener("submit", makeDeck);
+  $("#deck-delete").addEventListener("click", deleteDeck);
   $("#flashcard").addEventListener("click", () => {
     // A Space key press is already handled below; ignore the duplicate click.
     if (Date.now() - cards.lastFlip > 250) flip();
@@ -1179,7 +1282,8 @@ async function startQuiz(e) {
   const topic = $("#quiz-topic").value.trim();
   if (!topic) { toast("Enter a topic for the quiz.", "error"); return $("#quiz-topic").focus(); }
 
-  quiz.questions = QUIZ_BANK.slice(0, Number($("#quiz-count").value));
+  const count = Number($("#quiz-count").value);
+  const file = chosenFile($("#quiz-source"));
   quiz.difficulty = $("#quiz-diff").value;
   quiz.timed = $("#quiz-timer").checked;
   quiz.topic = topic;
@@ -1192,8 +1296,22 @@ async function startQuiz(e) {
       <div class="skeleton" style="width:30%"></div>
       <div class="skeleton" style="width:85%;height:16px"></div>
       ${[1, 2, 3, 4].map(() => '<div class="skeleton" style="height:42px"></div>').join("")}
+      <p class="muted small">Writing ${count} new questions about ${escapeHtml(topic)}… Maths answers are checked with SymPy.</p>
     </div>`;
-  await wait(900);
+  try {
+    // New questions from the AI every time. Questions whose answer SymPy disagrees with are left out.
+    const data = await api.generate({
+      kind: "quiz", subject: state.subject, topic, difficulty: quiz.difficulty, count,
+      primary: state.model, file_id: file?.id ?? null,
+    });
+    quiz.questions = data.questions;
+  } catch (err) {
+    if (err.status === 401) return backToLogin();
+    // No AI right now (no keys, offline, limit reached): practise with the ready-made questions
+    quiz.questions = QUIZ_BANK.slice(0, count);
+    quiz.topic = "Practice questions";
+    toast(`Couldn't make a new quiz: ${err.message} Here are practice questions instead.`, "error");
+  }
   renderQuestion();
 }
 
@@ -1621,6 +1739,14 @@ function renderSources() {
     state.file = null;
   }
   const files = syllabusFiles.filter((f) => f.subject === state.subject && f.readable !== false);
+  // The Study page's "From" drop-downs (quiz and new deck) offer the same files
+  $$("[data-gen-source]").forEach((sel) => {
+    const was = sel.value;
+    sel.innerHTML = `<option value="">General knowledge</option>` +
+      files.map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`).join("");
+    if (files.some((f) => String(f.id) === was)) sel.value = was;
+  });
+  $$("[data-gen-source-field]").forEach((el) => (el.hidden = files.length === 0));
   if (state.file && !files.some((f) => f.id === state.file.id)) files.unshift(state.file);
   $("#source-pick").hidden = files.length === 0;
   $("#source").innerHTML = `<option value="">General knowledge</option>` +

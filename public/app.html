@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" />
-  <link rel="stylesheet" href="/assets/styles.css?v=16" />
-  <link rel="stylesheet" href="/assets/app.css?v=16" />
+  <link rel="stylesheet" href="/assets/styles.css?v=17" />
+  <link rel="stylesheet" href="/assets/app.css?v=17" />
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
@@ -265,8 +265,28 @@
                 <label for="deck">Deck</label>
                 <select class="select" id="deck"></select>
               </div>
+              <button class="btn btn-ghost btn-sm" type="button" id="deck-delete" hidden>Delete this deck</button>
               <div class="boxes" id="boxes" aria-label="Cards per Leitner box"></div>
             </div>
+
+            <details class="card make-deck" id="make-deck">
+              <summary><strong>Make a new deck with AI</strong> <span class="muted small">from any topic, or from your syllabus file</span></summary>
+              <form class="make-deck-form" id="deck-form">
+                <div class="field make-deck-topic">
+                  <label for="deck-topic">Topic</label>
+                  <input class="input" id="deck-topic" placeholder="e.g. Karnaugh maps, eigenvalues, qubits" maxlength="200" required />
+                </div>
+                <div class="field">
+                  <label for="deck-count">Cards</label>
+                  <select class="select" id="deck-count"><option>5</option><option selected>8</option><option>12</option></select>
+                </div>
+                <div class="field" data-gen-source-field hidden>
+                  <label for="deck-source">From</label>
+                  <select class="select" id="deck-source" data-gen-source></select>
+                </div>
+                <button class="btn btn-primary" type="submit" id="deck-make">Make deck</button>
+              </form>
+            </details>
 
             <div class="card-stage" id="card-stage">
               <p class="muted small card-pos" id="card-pos"></p>
@@ -299,7 +319,7 @@
               <div class="quiz-setup-grid">
                 <div class="field">
                   <label for="quiz-topic">Topic</label>
-                  <input class="input" id="quiz-topic" value="Linear algebra and calculus basics" required />
+                  <input class="input" id="quiz-topic" value="Linear algebra and calculus basics" maxlength="200" required />
                 </div>
                 <div class="field">
                   <label for="quiz-diff">Difficulty</label>
@@ -307,7 +327,11 @@
                 </div>
                 <div class="field">
                   <label for="quiz-count">Questions</label>
-                  <select class="select" id="quiz-count"><option>3</option><option selected>5</option><option>6</option></select>
+                  <select class="select" id="quiz-count"><option>3</option><option selected>5</option><option>6</option><option>10</option></select>
+                </div>
+                <div class="field" data-gen-source-field hidden>
+                  <label for="quiz-source">From</label>
+                  <select class="select" id="quiz-source" data-gen-source></select>
                 </div>
               </div>
               <label class="check"><input type="checkbox" id="quiz-timer" /> Time limit (60 seconds per question)</label>
@@ -379,6 +403,6 @@
   </dialog>
 
   <div class="toasts" id="toasts" aria-live="assertive"></div>
-  <script type="module" src="/assets/app.js?v=16"></script>
+  <script type="module" src="/assets/app.js?v=17"></script>
 </body>
 </html>

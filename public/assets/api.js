@@ -178,6 +178,22 @@ export async function getPlot(question) {
   return (await call("/plot", { method: "POST", body: { question } })).json();
 }
 
+// Checks a Normal-mode answer with SymPy / the truth-table engine / the quantum simulator.
+// Returns {status: "verified" | "mismatch" | "computed" | "unchecked", tool, task, result, table}.
+export async function verifyAnswer(subject, question, answer) {
+  return (await call("/verify", { method: "POST", body: { subject, question, answer } })).json();
+}
+
+// Makes a quiz ({kind: "quiz"}) or a flashcard deck ({kind: "cards"}) about a topic with the AI.
+// Returns {questions: [...]} or {deck: {id, name, cards}}.
+export async function generate(body) {
+  return (await call("/generate", { method: "POST", body })).json();
+}
+
+export async function deleteDeck(id) {
+  return (await call(`/study/decks/${encodeURIComponent(id)}`, { method: "DELETE" })).json();
+}
+
 /* ---------- Syllabus files ---------- */
 
 // Reads a File from the file picker as base64 text, the form the backend expects.

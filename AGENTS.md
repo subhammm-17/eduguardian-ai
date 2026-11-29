@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Start here
-Continue from **PLAN.md**. Milestone 1 (the product surface) is done. Pick up the next unchecked milestone.
+Continue from **PLAN.md**. Milestones 1–8 are done. Pick up the next one under "Next".
 
 ## Architecture
 - Static site with no build step, published from `public/` (see `netlify.toml`).
@@ -13,6 +13,8 @@ Continue from **PLAN.md**. Milestone 1 (the product surface) is done. Pick up th
 - Chat history: `backend/chats.py` (`/chats`). `/ask/stream` and `/hint` save each question, answer and hint server-side; the browser only sends `chat_id` and reads `X-Chat-Id`. The model's earlier messages come from the saved chat, not from the browser. A chat has one subject and at most one syllabus file: changing either starts a new chat (enforced on the server too). The newest 30 chats per student are kept.
 - Syllabus uploads: `backend/syllabus.py` (`/syllabus` list, upload, delete). Files are sent as base64 JSON (no python-multipart needed) and stored in the database. One shared file picker (`#syllabus-input`) serves every `[data-upload-syllabus]` button. Their text is read once with pypdf (`backend/notes.py`, column `syllabus_files.text`, pages split by `\f`).
 - Answers from a file: "Ask from this file" (Syllabus page) or "Answer from" (Ask toolbar) sets `file_id`. `notes.py` picks the best-matching pieces by keyword scoring (no vector database, at most 12,000 characters), and the prompt asks for page citations like [p. 4] and a clear "This isn't covered in your file." Hint mode rules still apply on top.
+- Answer checking: `backend/verify.py` (`/verify`). In Normal mode (never Socratic or hint mode) `CHECK_RULES` in `main.py` ask the model to end with a hidden ```check block (`solve:`/`derivative:`/`integral:`/`limit:`/`simplify:`/`evaluate:` for maths, `simplify:` for logic, `circuit:` for quantum, plus `answer:`). `rich()` hides the block. SymPy, a truth-table engine or a numpy state-vector simulator work it out again (6 s limit, safe parsers only, never `eval` of user text); `addVerification()` in `app.js` shows Verified / Check this answer / Solver result. Hint mode gets `unchecked`. Tests: `python backend/test_verify.py`.
+- AI quizzes and decks: `/generate` in `main.py` (kind `quiz` or `cards`, optional `file_id`). The model replies with a JSON array; questions with a `check` that SymPy disagrees with are dropped. Decks are saved in `study_data` (kind `decks`, newest 20) and come back from `GET /study`; `DELETE /study/decks/{id}` removes one. If generating a quiz fails, the page falls back to `QUIZ_BANK`.
 - Parental controls: `backend/family.py` (`/family/*`). Accounts have a `role` (`student` or `parent`, column in `users`). A student makes a one-time 8-letter code (account menu → Parent link); the parent types it on `public/parent.html` (`assets/parent.js`). Each link stores an `answer_mode` (`hints` by default, or `direct`). When any linked parent chose `hints`, `main.py` turns a "normal" question into `guided` and adds `GUIDED_RULES` (concept + hints + partial steps, never the final answer) before and a reminder after the question; `/plot` returns no graph. Questions and hints are logged in `activity` for the parent dashboard, which also shows the roadmap (the `progress` table, updated by `/study/roadmap`) and `study_summary()` from `study.py` (plan, quizzes, flashcards). Parents never see full chats.
 - Today's plan: add/delete live in the card's "Edit plan" drop-down; saved with `/study/tasks`.
 - Roadmap: `buildRoadmap()` turns a template + form answers into week sections (the 2-week template stretches to the exam date); ticks, added and deleted tasks are saved with `/study/roadmap` and feed the Home "Roadmap progress" stat. No plan is built until the student presses "Build my plan".
@@ -33,5 +35,5 @@ Continue from **PLAN.md**. Milestone 1 (the product surface) is done. Pick up th
 
 ## Non-obvious decisions
 - Socratic mode is a toggle inside Ask, not a separate nav item. This keeps the sidebar to five entries.
-- The original brief describes a FastAPI + SQLite backend. On Netlify, it maps to Functions + Identity + Netlify Database + AI Gateway. SymPy verification needs a decision (see PLAN.md, milestone 4).
+- The original brief describes a FastAPI + SQLite backend. On Netlify, it maps to Functions + Identity + Netlify Database + AI Gateway. The project later moved to FastAPI on Render instead, which is why SymPy verification runs in Python (`verify.py`).
 - API keys never reach the browser. AI calls go through server functions only.

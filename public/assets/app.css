@@ -232,6 +232,11 @@
 .study-head { margin-bottom: 20px; }
 .deck-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 .deck-field { min-width: 220px; }
+#deck-delete { margin-right: auto; }
+.make-deck { margin-bottom: 20px; }
+.make-deck summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 12px 16px; cursor: pointer; }
+.make-deck-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 0 16px 16px; }
+.make-deck-topic { flex: 1 1 240px; }
 .boxes { display: flex; gap: 6px; }
 .box { display: grid; justify-items: center; min-width: 48px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .box b { font-size: 15px; }
@@ -472,3 +477,20 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
   .parent-page .topbar-controls { width: auto; margin-left: auto; }
   .child-tab { flex: 1 1 100%; }
 }
+
+/* ---------- Answer check (backend/verify.py) ---------- */
+/* A fold-out box under an answer: what the exact tool worked out, and whether it agrees. */
+.verify {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.verify-mismatch { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.verify summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.verify summary .badge svg { width: 12px; height: 12px; }
+.verify .prose { padding: 0 12px 12px; }
