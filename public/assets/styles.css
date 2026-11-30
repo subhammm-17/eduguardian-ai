@@ -1,43 +1,43 @@
 /* EduGuardian AI — shared design tokens and components.
    Plain CSS, no build step. */
 
-/* Warm dark theme: dark brown surfaces, deep red accent, pastel yellow highlights.
+/* Dark theme: near-black charcoal surfaces, neon lime buttons, yellow highlights.
    The site is always dark, whatever the device setting. */
 :root {
-  /* Deep red: buttons, active states, progress */
-  --accent: #a8262e;
-  --accent-hover: #bf3039;
-  --accent-weak: #4a1d1c;
-  /* Pastel yellow: links, labels and other highlighted text */
-  --accent-text: #f4d67a;
-  --highlight: #f4d67a;
-  --on-accent: #fbefc4;
-  /* Brighter red for thin lines and dots in figures, where deep red is too dark */
-  --accent-bright: #e0565c;
+  /* Neon lime: buttons, active states, progress (text on it is dark) */
+  --accent: #a3e635;
+  --accent-hover: #b8f25a;
+  --accent-weak: #24331a;
+  /* Yellow: links, labels and other highlighted text */
+  --accent-text: #ffd84d;
+  --highlight: #ffd84d;
+  --on-accent: #0b0d10;
+  /* Lime for thin lines and dots in figures */
+  --accent-bright: #a3e635;
 
-  /* Dark brown surfaces, from back to front */
-  --bg: #241812;
-  --surface: #2f2019;
-  --surface-2: #3a281f;
-  --border: #4a3429;
-  --border-strong: #5e4435;
-  /* Warm cream text */
-  --text: #f3e8d0;
-  --muted: #c9b79e;
-  --subtle: #a08b76;
+  /* Charcoal surfaces, from back to front */
+  --bg: #0e1013;
+  --surface: #16191d;
+  --surface-2: #1e2227;
+  --border: #2a2f36;
+  --border-strong: #3a4049;
+  /* Soft white text */
+  --text: #eceef1;
+  --muted: #a9afb8;
+  --subtle: #7f8690;
 
-  --success: #a9cf8e;
-  --success-weak: #26301c;
-  --danger: #f2907c;
-  --danger-weak: #45201b;
-  --warn: #f4c86a;
-  --warn-weak: #3d2e15;
+  --success: #6fd3a4;
+  --success-weak: #16302a;
+  --danger: #ff8a80;
+  --danger-weak: #3a1d1d;
+  --warn: #f2c25b;
+  --warn-weak: #372e17;
 
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
-  --shadow: 0 1px 2px rgba(20, 10, 6, 0.35);
-  --shadow-lg: 0 10px 30px rgba(20, 10, 6, 0.55);
+  --shadow: 0 1px 2px rgba(4, 5, 7, 0.35);
+  --shadow-lg: 0 10px 30px rgba(4, 5, 7, 0.55);
 
   --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-serif: "Source Serif 4", Georgia, serif;
@@ -170,7 +170,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] {
   background: var(--surface); color: var(--text);
-  box-shadow: 0 1px 2px rgba(20, 10, 6, 0.4);
+  box-shadow: 0 1px 2px rgba(4, 5, 7, 0.4);
 }
 
 /* Progress bar */
