@@ -435,7 +435,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
 /* ---------- Parent link dialog (student workspace) ---------- */
 .dialog { width: min(440px, calc(100vw - 32px)); padding: 22px; color: var(--text); display: grid; gap: 14px; }
 .dialog:not([open]) { display: none; }
-.dialog::backdrop { background: rgba(20, 10, 6, 0.6); }
+.dialog::backdrop { background: rgba(4, 5, 7, 0.6); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dialog-head h2 { font-family: var(--font-serif); font-size: 20px; }
 /* Chat history */
