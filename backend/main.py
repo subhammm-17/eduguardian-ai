@@ -295,6 +295,7 @@ class AskRequest(BaseModel):
     history: list[Turn] = Field(default=[], max_length=20)  # only used when there is no saved chat yet
     chat_id: Optional[int] = None  # the saved chat this question continues (see chats.py)
     file_id: Optional[int] = None  # answer from this uploaded syllabus file (see notes.py)
+    notes_only: bool = True        # with a file: True = "My notes only", False = "Notes + general knowledge"
     style: Literal["standard", "steps", "2mark", "10mark"] = "standard"  # exam-style answers
     image: Optional[Photo] = None  # a photo of the question
 
@@ -386,7 +387,8 @@ def notes_for(user, req):
     if not text:
         raise HTTPException(status_code=400, detail="We couldn't find any text in that file. "
                             "If it is a scanned PDF (photos of pages), please upload a PDF with real text.")
-    return notes_rules(name, best_excerpt(text, req.question), name.lower().endswith(".pdf"))
+    is_pdf = name.lower().endswith(".pdf")
+    return notes_rules(name, best_excerpt(text, req.question, is_pdf), is_pdf, only=getattr(req, "notes_only", True))
 
 
 STICKY_INTEGRITY = ("The integrity guard is on for this chat, because an earlier question looked like "

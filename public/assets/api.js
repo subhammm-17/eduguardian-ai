@@ -105,7 +105,7 @@ export async function me() {
 // Streams an answer. onStart(chatId) is called once the answer starts, and
 // onText(fullTextSoFar) each time new words arrive.
 // Returns { text, answeredBy, mode, chatId, integrity } when the answer is complete.
-// body: { subject, question, mode, primary, chat_id, file_id }
+// body: { subject, question, mode, primary, chat_id, file_id, notes_only }
 // mode is "normal", "socratic" or "reveal" (the full answer, allowed once the student tried).
 // The server saves the question and answer in chat chatId (a new chat when chat_id is empty,
 // or when the subject or file changed).
@@ -263,6 +263,13 @@ export async function listSyllabus() {
 export async function uploadSyllabus(file, subject) {
   const data = await fileToBase64(file);
   return (await call("/syllabus", { method: "POST", body: { subject, name: file.name, data } })).json();
+}
+
+// The exact words behind a citation like [p. 4 ¶2] (page 4, part 2) in an answer from a file.
+// Returns { name, page, part, text }.
+export async function getPassage(fileId, page, part) {
+  const q = `page=${encodeURIComponent(page)}` + (part ? `&part=${encodeURIComponent(part)}` : "");
+  return (await call(`/syllabus/${encodeURIComponent(fileId)}/passage?${q}`)).json();
 }
 
 export async function deleteSyllabus(id) {

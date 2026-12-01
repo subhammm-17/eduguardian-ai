@@ -17,6 +17,7 @@ import binascii
 import re
 import secrets
 import time
+from typing import Optional
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from auth import _db, current_user
 from db import add_column
-from notes import extract_text
+from notes import extract_text, passage
 from security import RateLimit
 
 UPLOAD_DIR = Path(__file__).with_name("uploads")
@@ -134,6 +135,20 @@ def upload(req: UploadRequest, user=Depends(current_user)):
             (user["id"], req.subject, re.sub(r"[\x00-\x1f]", "", name), stored, len(content), int(time.time()),
              content, text)).fetchone()
     return _public(row)
+
+
+@router.get("/{file_id}/passage")
+def get_passage(file_id: int, page: int = 1, part: Optional[int] = None, user=Depends(current_user)):
+    """The exact words behind a citation like [p. 4 ¶2] (page=4, part=2), so the student can
+    check what the answer used. Without part, the whole page (cut to 4,000 characters)."""
+    found = file_text(user["id"], file_id)  # only your own files
+    if found is None:
+        raise HTTPException(status_code=404, detail="That file was deleted.")
+    name, _, text = found
+    words = passage(text or "", page, part) if 0 < page <= 10_000 and (part is None or 0 < part <= 10_000) else None
+    if words is None:
+        raise HTTPException(status_code=404, detail="Your file has no part with that label, so this citation may be wrong.")
+    return {"name": name, "page": page, "part": part, "text": words[:4000]}
 
 
 @router.delete("/{file_id}")

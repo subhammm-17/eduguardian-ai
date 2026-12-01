@@ -105,11 +105,13 @@ cd backend
 source venv/Scripts/activate
 python test_verify.py
 python test_tutor.py
+python test_notes.py
 ```
 
 Every line should say **PASS**. `test_verify.py` has 26 checks (right answers accepted, wrong ones caught,
 unsafe input refused). `test_tutor.py` has 52 checks for Socratic mode, Check my working, the confidence score
-and the integrity guard; it uses a stand-in AI, so it needs no key. Useful numbers for the report.
+and the integrity guard; it uses a stand-in AI, so it needs no key. `test_notes.py` has 17 checks for
+answers from your notes (search, citations, the "My notes only" switch, and that nobody else can read your file). Useful numbers for the report.
 
 ## Try it (5-minute demo)
 
