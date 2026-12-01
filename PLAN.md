@@ -21,6 +21,7 @@ The project runs on FastAPI (Python) + plain HTML/JS, hosted on Render with a Ne
 - ✅ **Hosting and security:** Render + Neon, rate limits, CSP and security headers.
 - ✅ **Tutor, not answer machine:** Socratic mode by default with "Show full answer" only after the student tried (server-checked, `chats.tried_yet`); "Check my working" finds the first wrong step with the exact tools (`diagnose.py`); a confidence score on every full answer (`confidence()` in `verify.py`, one check block per part); an integrity guard that turns exam / assignment questions into hints only (`integrity.py`). Tests: `python test_tutor.py` (stand-in AI, no key).
 - ✅ **Faster answers:** Groq answers first (Gemini is the backup and reads photos); the backup starts after 8 s with no words or at once on an error (`start_answer()` in `main.py`); repeated first questions come from an in-memory cache; the page redraws the answer once per frame and asks for the check and the graph at the same time; `[timing]` lines in Render's Logs show where the time goes.
+- ✅ **Answers that quote your notes:** BM25 search over paragraph-sized parts, citations like [p. 4 ¶2] that open the exact words from the file, and a "My notes only" / "Notes + general knowledge" switch (`notes.py`, `GET /syllabus/{id}/passage`). Tests: `python test_notes.py`.
 
 ## Next
 - **9. Polish:** print styles (export the roadmap and a chat as PDF), an accessibility pass, offline/error states.
