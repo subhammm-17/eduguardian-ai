@@ -137,6 +137,9 @@ CHECK_RULES = {
         "If the question has a Boolean expression to simplify or a truth table to make, finish with this hidden block "
         "(the website hides it). Write expressions with single capital letters, ' for NOT, + for OR and letters side by side "
         "for AND. Example:\n```check\nsimplify: A'B + AB\nanswer: B\n```\n"
+        "For a question given as minterms or maxterms, copy the list as the task, with don't-cares as d(...), e.g. "
+        "simplify: F(A,B,C,D) = Σm(1,3,7,11,15) + d(0,2,5) or simplify: F(A,B,C) = ΠM(0,4). The website then draws "
+        "the K-map and the gate circuit of the simplest form itself, so you don't need to draw those.\n"
         "Leave the block out when there is no expression."
     ),
     "quantum": (

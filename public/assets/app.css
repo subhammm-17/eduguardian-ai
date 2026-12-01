@@ -524,6 +524,9 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 
 .check-figure { display: grid; justify-items: center; gap: 6px; margin-top: 12px; overflow-x: auto; }
 .check-figure .fig { max-width: 100%; width: auto; max-height: 320px; }
 .check-figure figcaption { font-size: 13px; color: var(--muted); }
+.fig text.kdc { fill: var(--muted); font-style: italic; }
+.check-figure.circuit-box .fig { height: auto; max-height: 260px; }
+.check-figure.circuit-box text.ink { font-size: 13px; }
 
 /* ---------- Teacher dashboard (teacher.html) ---------- */
 .link-row-wide { max-width: 520px; }

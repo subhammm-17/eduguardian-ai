@@ -425,7 +425,7 @@ function runs(list) {
 }
 
 // A Karnaugh map with the groups of the simplest form circled in different colours.
-// data = { row_vars, col_vars, rows, cols, grid, groups: [{ term, cells: [[r, c], …] }] }
+// data = { row_vars, col_vars, rows, cols, grid (1, 0 or "X"), groups: [{ term, cells: [[r, c], …] }] }
 export function kmapSvg(data) {
   if (!data || !Array.isArray(data.grid)) return "";
   const c = 50, x0 = 70, y0 = 50;
@@ -436,9 +436,10 @@ export function kmapSvg(data) {
   data.rows.forEach((row, i) => {
     body += `<text x="${x0 - 10}" y="${y0 + i * c + c / 2 + 4}" text-anchor="end">${esc(row)}</text>`;
     data.cols.forEach((_, j) => {
-      const v = data.grid[i][j];
+      const v = data.grid[i][j]; // 1, 0 or "X" (a don't-care)
+      const look = v === "X" ? "big kdc" : v ? "ink big" : "big";
       body += `<rect class="box" x="${x0 + j * c}" y="${y0 + i * c}" width="${c}" height="${c}"/>
-        <text class="${v ? "ink big" : "big"}" x="${x0 + j * c + c / 2}" y="${y0 + i * c + c / 2 + 5}" text-anchor="middle">${v}</text>`;
+        <text class="${look}" x="${x0 + j * c + c / 2}" y="${y0 + i * c + c / 2 + 5}" text-anchor="middle">${esc(v)}</text>`;
     });
   });
   // One rounded box per group (two or four when it wraps around an edge)

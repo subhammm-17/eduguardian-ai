@@ -13,8 +13,8 @@ import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
 } from "./fixtures.js?v=20";
-import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=20";
-import { circuitSvg } from "./circuits.js?v=20";
+import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=23";
+import { circuitSvg } from "./circuits.js?v=23";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -892,13 +892,22 @@ async function addVerification(msg, subject, question, answer, fromFile = false,
       `<span class="badge badge-success" title="Checked with ${escapeHtml(data.tool)}">${ICON_CHECK}Verified</span>`);
   }
   // A K-map (digital logic) or circuit drawing (quantum) from the exact tool, always shown
-  const drawn = data.kmap ? [kmapSvg(data.kmap), "Karnaugh map of the expression. Each coloured box is one term of the simplest form."]
+  const drawn = data.kmap ? [kmapSvg(data.kmap), "Karnaugh map of the expression. Each coloured box is one term of the simplest form; X marks a don't-care."]
     : data.circuit ? [quantumCircuitSvg(data.circuit), "The circuit the simulator ran. Every qubit starts in |0⟩."]
     : null;
   if (drawn && drawn[0]) {
     const fig = document.createElement("figure");
     fig.className = "diagram check-figure";
     fig.innerHTML = `${drawn[0]}<figcaption>${drawn[1]}</figcaption>`; // built by figures.js, which escapes every label
+    msg.append(fig);
+  }
+  // Digital logic: the gate circuit of the simplest form, drawn from the tool's result
+  // (not from the AI), so it always matches the K-map above
+  const gates = data.sop ? circuitSvg(data.sop) : null;
+  if (gates) {
+    const fig = document.createElement("figure");
+    fig.className = "diagram check-figure circuit-box";
+    fig.innerHTML = `${gates}<figcaption>Gate circuit of the simplest form, ${escapeHtml(data.sop.replace(/(\b[A-Z]'?) (?=[A-Z]\b)/g, "$1"))}.</figcaption>`; // circuits.js escapes every name
     msg.append(fig);
   }
   const box = document.createElement("details");

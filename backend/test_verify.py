@@ -39,6 +39,13 @@ CASES = [
     ("digital_logic", "NAND", block("simplify: A NAND B", "answer: A' + B'"), "verified"),
     ("digital_logic", "Consensus", block("simplify: AB + AC + BC'", "answer: AC + BC'"), "verified"),
     ("digital_logic", "Wrong", block("simplify: A'B + AB", "answer: A"), "mismatch"),
+    # Digital logic from minterm lists, with don't-cares (X cells on the K-map)
+    ("digital_logic", "Minterms", block("simplify: F(A,B,C,D) = Σm(1,3,7,11,15) + d(0,2,5)", "answer: CD + A'B'"), "verified"),
+    ("digital_logic", "Minterms", block("simplify: sum m(0,2,8,10)", "answer: B'D'"), "verified"),
+    ("digital_logic", "Maxterms", block("simplify: F(A,B,C) = ΠM(0,4)", "answer: B + C"), "verified"),
+    ("digital_logic", "Don't-care", block("simplify: m(1,2) + d(3)", "answer: A + B"), "verified"),
+    ("digital_logic", "Always 1", block("simplify: A + A'", "answer: 1"), "verified"),
+    ("digital_logic", "Wrong", block("simplify: F(A,B,C,D) = Σm(1,3,7,11,15) + d(0,2,5)", "answer: CD"), "mismatch"),
     # Quantum
     ("quantum", "Bell state", block("circuit: H 0; CNOT 0 1", "answer: 00: 0.5, 11: 0.5"), "verified"),
     ("quantum", "X then H", block("circuit: X 0; H 1", "answer: |10⟩: 50%, |11⟩: 50%"), "verified"),
