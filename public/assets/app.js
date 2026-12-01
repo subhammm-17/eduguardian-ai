@@ -8,13 +8,13 @@
 // templates, starter flashcard decks and the practice quiz questions).
 // Parental controls: a linked parent can turn on hint mode (checked by the server),
 // and sees this student's plan, roadmap, quizzes and flashcards on the parent dashboard.
-import * as api from "./api.js?v=20";
+import * as api from "./api.js?v=24";
 import {
   SUBJECTS, MODELS, SUGGESTIONS, HINT_LABELS, DECKS, QUIZ_BANK,
   PROMPT_TEMPLATES, QUIZ_TEMPLATES, ROADMAP_TEMPLATES,
-} from "./fixtures.js?v=20";
-import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=23";
-import { circuitSvg } from "./circuits.js?v=23";
+} from "./fixtures.js?v=24";
+import { figure, answerFigure, lineChart, barChart, wireCharts, kmapSvg, quantumCircuitSvg } from "./figures.js?v=24";
+import { circuitSvg } from "./circuits.js?v=24";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -29,6 +29,7 @@ const state = {
   integrity: "", // why the integrity guard is on for the chat on screen ("" when it is off)
   chatId: null, // the saved chat on screen; null until the first answer of a new chat
   file: null, // { id, name, subject } when answers should follow an uploaded syllabus file
+  notesOnly: true, // with a file: true = "My notes only", false = "Notes + general knowledge"
   convo: 0, // goes up with every new conversation, so a late answer can't change the new one
   hintLevel: 0,
   busy: false,
@@ -802,10 +803,11 @@ function hintHtml(level, text) {
 
 const STYLE_BADGES = { steps: "Step by step", "2mark": "2-mark answer", "10mark": "10-mark answer" };
 
-function metaBadges({ socratic, guided, verified, by, file, style, mode }) {
+function metaBadges({ socratic, guided, verified, by, file, style, mode, notesOnly }) {
   let html = `<span class="badge">${subjectName(state.subject)}</span>`;
   if (STYLE_BADGES[style]) html += `<span class="badge">${STYLE_BADGES[style]}</span>`;
   if (file) html += `<span class="badge badge-accent" title="This answer follows your uploaded file">From ${escapeHtml(file)}</span>`;
+  if (file && notesOnly !== undefined) html += `<span class="badge">${notesOnly ? "Notes only" : "Notes + general knowledge"}</span>`;
   if (socratic) html += `<span class="badge badge-accent">Socratic</span>`;
   if (guided) html += `<span class="badge badge-warn" title="Set by your parent">Hint mode</span>`;
   if (mode === "integrity") html += `<span class="badge badge-warn" title="This looks like an exam or assignment question">Integrity guard · hints only</span>`;
@@ -952,6 +954,7 @@ async function ask(text, { reveal = false } = {}) {
   const socratic = askMode === "socratic";
   const subject = state.subject;
   const file = state.file;
+  const notesOnly = state.notesOnly;
   const convo = state.convo; // if a new conversation starts meanwhile, this answer stays in the old one
   const msg = document.createElement("div");
   msg.className = "msg msg-ai";
@@ -967,7 +970,7 @@ async function ask(text, { reveal = false } = {}) {
     const { text: answer, answeredBy, mode, integrity } = await api.askStream(
       {
         subject, question: text, mode: askMode, primary: state.model, chat_id: state.chatId, file_id: file?.id ?? null,
-        style, image: sentPhoto ? { mime: sentPhoto.mime, data: sentPhoto.data } : null,
+        notes_only: notesOnly, style, image: sentPhoto ? { mime: sentPhoto.mime, data: sentPhoto.data } : null,
       },
       (soFar) => {
         // First words arrived: swap the skeleton for the answer area
@@ -995,6 +998,7 @@ async function ask(text, { reveal = false } = {}) {
     prose.classList.remove("caret");
     prose.innerHTML = rich(answer || "*(The model sent an empty answer. Please try again.)*");
     drawMermaid(prose);
+    if (file) linkCitations(prose, file);
     // The server says "guided" when a parent turned on hint mode (even if this page didn't know yet)
     const guided = mode === "guided";
     if (guided && !state.hintLocked) { state.hintLocked = true; setMode(state.mode); }
@@ -1004,7 +1008,7 @@ async function ask(text, { reveal = false } = {}) {
       prose.insertAdjacentHTML("beforebegin", integrityNote(integrity));
       if (state.convo === convo) state.integrity = integrity || "on";
     }
-    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name, style: guided || guarded ? "" : style, mode });
+    $(".msg-meta", msg).innerHTML = metaBadges({ socratic, guided, verified: false, by: answeredBy, file: file?.name, style: guided || guarded ? "" : style, mode, notesOnly: file ? notesOnly : undefined });
     if (state.convo === convo) state.history.push({ role: "ai", text: answer, mode });
     // Checks, the confidence score and graphs only for full answers (Normal mode or after your try)
     const full = mode === "normal" || mode === "reveal";
@@ -1189,6 +1193,87 @@ function initCheckWork() {
 
 // Shows one saved answer the same way a new answer is shown
 // question: the question it answered; problem: the chat's first question (a full answer is checked against it)
+/* ---------- Citations from your notes ---------- */
+
+// [p. 4 ¶2] = page 4, part 2 of a PDF; [p. 4] = page 4; [¶2] = part 2 of a text file (page 1)
+const CITE_RE = /\[(?:p\.\s*(\d+)(?:\s*¶\s*(\d+))?|¶\s*(\d+))\]/g;
+
+// Turns every citation in an answer into a button. Clicking one shows the exact words
+// from the file under the answer (GET /syllabus/{id}/passage), so the student can check
+// that the answer really says what their notes say. A row of all the sources is added too.
+function linkCitations(prose, file) {
+  const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT, {
+    // Leave maths, code and existing buttons alone
+    acceptNode: (n) => (n.parentElement.closest("code, pre, .katex, button, a") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) if (/\[(?:p\.|¶)/.test(walker.currentNode.nodeValue)) nodes.push(walker.currentNode);
+  const found = new Map(); // "4-2" -> { page, part, pdf }, in the order they first appear
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of text.matchAll(CITE_RE)) {
+      const pdf = m[1] !== undefined;
+      const page = Number(m[1] || 1);
+      const part = Number(m[2] || m[3]) || null;
+      frag.append(text.slice(last, m.index), citeButton(page, part, pdf));
+      found.set(`${page}-${part ?? ""}`, { page, part, pdf });
+      last = m.index + m[0].length;
+    }
+    if (last === 0) continue;
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+  }
+  if (!found.size) return;
+  const row = document.createElement("div");
+  row.className = "cite-row";
+  row.innerHTML = `<span class="small muted">Sources in ${escapeHtml(file.name)}:</span>`;
+  [...found.values()].slice(0, 12).forEach((c) => row.append(citeButton(c.page, c.part, c.pdf)));
+  const quote = document.createElement("div");
+  quote.className = "note-quote";
+  quote.hidden = true;
+  quote.setAttribute("aria-live", "polite");
+  prose.after(row, quote);
+  prose.closest(".msg").dataset.fileId = file.id;
+}
+
+function citeButton(page, part, pdf) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "cite";
+  b.dataset.page = page;
+  if (part) b.dataset.part = part;
+  b.textContent = pdf ? `p. ${page}${part ? ` ¶${part}` : ""}` : `¶${part ?? 1}`;
+  b.title = "Show these words from your file";
+  b.setAttribute("aria-expanded", "false");
+  return b;
+}
+
+// What happens when a citation button is clicked: the words from the file open under the answer
+async function showCitation(button) {
+  const msg = button.closest(".msg");
+  const box = msg && $(".note-quote", msg);
+  if (!box) return;
+  const key = `${button.dataset.page}-${button.dataset.part || ""}`;
+  const same = [...msg.querySelectorAll(".cite")];
+  same.forEach((b) => b.setAttribute("aria-expanded", "false"));
+  if (!box.hidden && box.dataset.key === key) { box.hidden = true; box.dataset.key = ""; return; } // a second click closes it
+  box.dataset.key = key;
+  box.hidden = false;
+  same.filter((b) => `${b.dataset.page}-${b.dataset.part || ""}` === key).forEach((b) => b.setAttribute("aria-expanded", "true"));
+  box.innerHTML = `<p class="small muted">Loading the words from your file…</p>`;
+  try {
+    const p = await api.getPassage(Number(msg.dataset.fileId), button.dataset.page, button.dataset.part);
+    if (box.dataset.key !== key) return; // another citation was clicked meanwhile
+    box.innerHTML = `<p class="small muted">From ${escapeHtml(p.name)} · ${escapeHtml(button.textContent)}</p>
+      <blockquote>${escapeHtml(p.text).replace(/\n+/g, "<br>")}</blockquote>`;
+  } catch (err) {
+    if (err.status === 401) return backToLogin();
+    box.innerHTML = `<p class="small muted">${escapeHtml(err.message)}</p>`;
+  }
+}
+
 function showSavedAnswer(m, question, fileName, problem = question) {
   const msg = document.createElement("div");
   msg.className = "msg msg-ai";
@@ -1199,6 +1284,7 @@ function showSavedAnswer(m, question, fileName, problem = question) {
       socratic: m.mode === "socratic", guided: m.mode === "guided", verified: false, by: m.answered_by, file: fileName, mode: m.mode,
     })}</div><div class="prose">${rich(m.content)}</div>`;
     if (m.mode === "integrity") $(".prose", msg).insertAdjacentHTML("beforebegin", integrityNote(""));
+    if (fileName && state.file) linkCitations($(".prose", msg), state.file);
     if (state.subject === "quantum") addBlochIfMissing($(".prose", msg), question, m.content);
     // Saved full answers are checked again (it takes a moment and needs no AI)
     if (m.mode === "normal" && question) addVerification(msg, state.subject, question, m.content, Boolean(fileName));
@@ -2032,6 +2118,8 @@ function renderSources() {
   $("#source").innerHTML = `<option value="">General knowledge</option>` +
     files.map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`).join("");
   $("#source").value = state.file ? String(state.file.id) : "";
+  $("#scope-pick").hidden = !state.file;
+  $("#notes-scope").value = state.notesOnly ? "only" : "mixed";
   $("#question").placeholder = state.file ? `Ask about ${state.file.name}…`
     : state.mode === "socratic" ? "Describe the problem or share your reasoning…" : "Ask a question…";
 }
@@ -2085,6 +2173,8 @@ async function uploadFiles(fileList) {
   if (last) showUploaded(last);
 }
 
+const SCOPE_KEY = "eduguardian_notes_scope";
+
 function initSyllabus() {
   const input = $("#syllabus-input");
   $$("[data-upload-syllabus]").forEach((b) => b.addEventListener("click", () => input.click()));
@@ -2108,6 +2198,19 @@ function initSyllabus() {
     const b = e.target.closest("[data-ask-file]");
     const file = b && syllabusFiles.find((f) => f.id === Number(b.dataset.askFile));
     if (file) askFromFile(file);
+  });
+  // "My notes only" or "Notes + general knowledge" (remembered in this browser)
+  try { state.notesOnly = localStorage.getItem(SCOPE_KEY) !== "mixed"; } catch (e) { /* private window */ }
+  $("#notes-scope").value = state.notesOnly ? "only" : "mixed";
+  $("#notes-scope").addEventListener("change", (e) => {
+    state.notesOnly = e.target.value !== "mixed";
+    try { localStorage.setItem(SCOPE_KEY, e.target.value); } catch (err) { /* not remembered */ }
+    toast(state.notesOnly ? "Answers now use only your notes." : "Answers now use your notes first, then general knowledge.");
+  });
+  // Citation buttons in answers from a file
+  $("#thread").addEventListener("click", (e) => {
+    const b = e.target.closest(".cite");
+    if (b) showCitation(b);
   });
   $("#source").addEventListener("change", (e) => {
     const id = Number(e.target.value);

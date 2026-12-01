@@ -700,12 +700,15 @@ def confidence(parts, tool, answer="", from_file=False):
         items.append({"state": "unchecked", "text": "There is no single result here that an exact tool could check."})
     # Answers from an uploaded file: do they point to its pages?
     if from_file:
-        pages = sorted(set(re.findall(r"\[p\.\s*(\d+)\]", answer or "")), key=int)
+        # Citations look like [p. 4], [p. 4 ¶2] or (for a text file) [¶2]
+        pages = sorted(set(re.findall(r"\[p\.\s*(\d+)(?:\s*¶\s*\d+)?\]", answer or "")), key=int)
+        paras = re.findall(r"\[¶\s*\d+\]", answer or "")
         if re.search(r"isn.t covered in your file", answer or "", flags=re.I):
-            items.append({"state": "unchecked", "text": "Your file doesn't cover this, so the answer uses general knowledge."})
-        elif pages:
+            items.append({"state": "unchecked", "text": "Your file doesn't cover this question."})
+        elif pages or paras:
             score = min(99, score + 5)
-            items.append({"state": "cited", "text": "Follows your file: " + ", ".join(f"p. {n}" for n in pages[:8]) + "."})
+            where = ", ".join(f"p. {n}" for n in pages[:8]) if pages else f"{len(set(paras))} parts"
+            items.append({"state": "cited", "text": f"Follows your file: {where}."})
         else:
             items.append({"state": "unchecked", "text": "Doesn't point to pages in your file."})
     items.append({"state": "unchecked", "text": "The explanation in words is written by the AI and is not checked by a tool."})
