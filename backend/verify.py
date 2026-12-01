@@ -339,6 +339,8 @@ def _truth_rows(expr, inputs):
 
 def _logic_tex(expr):
     """A + B·C style text for showing a Boolean expression."""
+    if expr in (sp.true, sp.false):
+        return "1" if expr == sp.true else "0"
     text = str(expr)
     text = text.replace("~", "¬").replace("&", "·").replace("|", "+").replace("^", "⊕")
     return text
@@ -352,10 +354,69 @@ def _term_text(term):
     return "".join(f"{p.args[0]}'" if isinstance(p, sp.Not) else str(p) for p in parts)
 
 
+# Minterm lists, the other way K-map questions are written:
+#   F(A,B,C) = Σm(1,3,5,7) + d(2)      sum m(0, 2, 8, 10)      m(1,2) + d(3)
+#   F(A,B,C) = ΠM(0,4)  (maxterms: the rows where the output is 0)
+MINTERMS = re.compile(
+    r"^\s*(?:[A-Za-z]\w*\s*(?:\(\s*(?P<vars>[A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*)\s*\))?\s*=\s*)?"
+    r"(?P<kind>Σ\s*m|∑\s*m|sum\s*m|sigma\s*m|m|Π\s*M|∏\s*M|prod\s*M|pi\s*M|M)\s*\((?P<list>[\d\s,]*)\)"
+    r"(?:\s*\+?\s*(?:d|dc|X|don'?t\s*cares?)\s*\((?P<dc>[\d\s,]*)\))?\s*$",
+    re.I,
+)
+
+
+def _numbers(text):
+    return sorted({int(n) for n in re.findall(r"\d+", text or "")})
+
+
+def _minterms(text):
+    """Reads Σm(…) + d(…) or ΠM(…) + d(…). Returns (expression, inputs, don't-care row numbers) or None.
+    Without names in F(A,B,C), the inputs are A, B, C, … (enough for the biggest number, at least 2).
+    The first input is the leftmost bit, so in F(A,B,C) row 5 is A=1, B=0, C=1."""
+    if len(text) > 200:
+        return None
+    t = text.strip().replace("$", "").replace("\\sum", "Σ").replace("\\prod", "Π").replace("_", "")
+    m = MINTERMS.match(t)
+    if not m:
+        return None
+    listed, dc = _numbers(m.group("list")), _numbers(m.group("dc"))
+    if m.group("vars"):
+        names = [v.strip() for v in m.group("vars").split(",")]
+        if len(set(names)) != len(names) or not all(re.fullmatch(r"[A-Z]\d*|[A-Z][a-z]{1,3}\d*", v) for v in names):
+            return None
+    else:
+        biggest = max(listed + dc + [0])
+        names = list("ABCDEF"[: max(2, biggest.bit_length())])
+    n = len(names)
+    if not 1 <= n <= MAX_INPUTS or any(v >= 2 ** n for v in listed + dc):
+        return None
+    dc = [v for v in dc if v not in listed]
+    inputs = [sp.Symbol(v) for v in names]
+    kind = m.group("kind").replace(" ", "")
+    maxterms = kind[0] in "Π∏" or kind.lower().startswith(("prod", "pi")) or kind == "M"
+    ones = [v for v in range(2 ** n) if v not in listed and v not in dc] if maxterms else listed
+    expr = sp.SOPform(inputs, [list(map(int, format(v, f"0{n}b"))) for v in ones],
+                      [list(map(int, format(v, f"0{n}b"))) for v in dc])
+    return expr, inputs, dc
+
+
 GRAY = {1: ["0", "1"], 2: ["00", "01", "11", "10"]}
 
 
-def _kmap(simplest, inputs):
+def _sop_line(simplest):
+    """The simplest form as one line for the gate drawing (circuits.js): Y = A B' + C.
+    Literals are kept apart by spaces, so names like D0 stay readable. None for 0 or 1."""
+    if simplest in (sp.true, sp.false):
+        return None
+    terms = list(simplest.args) if isinstance(simplest, sp.Or) else [simplest]
+    out = []
+    for term in terms:
+        parts = term.args if isinstance(term, sp.And) else [term]
+        out.append(" ".join(f"{p.args[0]}'" if isinstance(p, sp.Not) else str(p) for p in parts))
+    return "Y = " + " + ".join(out)
+
+
+def _kmap(simplest, inputs, dont_care=()):
     """A Karnaugh map for 2 to 4 inputs: the grid of outputs (rows and columns in Gray-code order,
     so neighbouring cells differ in one input) and, for each term of the simplest form,
     the cells it covers. The website draws it (kmapSvg in figures.js)."""
@@ -376,7 +437,9 @@ def _kmap(simplest, inputs):
         return out
 
     ones = cells_where(simplest)
-    grid = [[1 if [r, c] in ones else 0 for c in range(len(cols))] for r in range(len(rows))]
+    # Don't-care cells show X. The groups may cover them (that is what they are for).
+    grid = [["X" if int(rows[r] + cols[c], 2) in dont_care else 1 if [r, c] in ones else 0
+             for c in range(len(cols))] for r in range(len(rows))]
     terms = list(simplest.args) if isinstance(simplest, sp.Or) else [simplest] if simplest != sp.false else []
     groups = [{"term": _term_text(t), "cells": cells_where(t)} for t in terms][:8]
     return {
@@ -386,22 +449,56 @@ def _kmap(simplest, inputs):
     }
 
 
+def _pos_text(expr):
+    """Simplest product of sums the way students write it: (A + B')(A' + C)."""
+    if expr in (sp.true, sp.false):
+        return "1" if expr == sp.true else "0"
+    sums = list(expr.args) if isinstance(expr, sp.And) else [expr]
+
+    def one(s):
+        parts = sorted(s.args if isinstance(s, sp.Or) else [s], key=lambda p: str(p.free_symbols.pop()))
+        text = " + ".join(f"{p.args[0]}'" if isinstance(p, sp.Not) else str(p) for p in parts)
+        return f"({text})" if len(parts) > 1 and len(sums) > 1 else text
+    # Single letters first, like D(A' + C)
+    return "".join(one(s) for s in sorted(sums, key=lambda s: (isinstance(s, sp.Or), str(s))))
+
+
 def check_logic(fields, question):
     problem = fields.get("simplify") or fields.get("expression") or fields.get("truth table")
     if not problem:
         return None
-    parsed = _logic(problem)
-    if parsed is None:
-        return None
-    expr, inputs = parsed
-    simplest = sp.simplify_logic(expr, form="dnf")
+    dont_care = []
+    listed = _minterms(problem)
+    if listed is not None:
+        expr, inputs, dont_care = listed
+    else:
+        parsed = _logic(problem)
+        if parsed is None:
+            return None
+        expr, inputs = parsed
     rows = _truth_rows(expr, inputs)
+    if dont_care:
+        # SOPform already picked the best use of the don't-cares; POSform does the same for sums
+        bits = lambda v: list(map(int, format(v, f"0{len(inputs)}b")))
+        simplest = expr
+        pos = sp.POSform(inputs, [bits(v) for v in range(len(rows)) if v not in dont_care and rows[v][-1]],
+                         [bits(v) for v in dont_care])
+    else:
+        simplest = sp.simplify_logic(expr, form="dnf")
+        pos = sp.simplify_logic(expr, form="cnf")
+    # SymPy leaves A + A' as it is: an output that never changes is just 1 (or 0)
+    outputs = {row[-1] for i, row in enumerate(rows) if i not in dont_care}
+    if len(outputs) == 1:
+        simplest = pos = sp.true if outputs == {1} else sp.false
     head = [str(s) for s in inputs] + ["Y"]
     table = "| " + " | ".join(head) + " |\n|" + "---|" * len(head) + "\n"
-    table += "\n".join("| " + " | ".join(str(v) for v in row) + " |" for row in rows)
+    table += "\n".join("| " + " | ".join(str(v) for v in row[:-1]) + f" | {'X' if i in dont_care else row[-1]} |"
+                       for i, row in enumerate(rows))
     said = fields.get("answer", "")
     ok = None
-    if said:
+    if said.strip() in ("0", "1", "Y = 0", "Y = 1"):
+        ok = outputs == {int(said.strip()[-1])}
+    elif said:
         theirs = _logic(said)
         if theirs is None:
             ok = False
@@ -410,13 +507,16 @@ def check_logic(fields, question):
             if not set(other_inputs) <= set(inputs):
                 ok = False
             else:
-                # Equal for every input combination (the truth tables match)
-                ok = _truth_rows(other, inputs) == rows
+                # Equal for every input combination (the truth tables match), except don't-care rows
+                mine = _truth_rows(other, inputs)
+                ok = all(mine[i] == rows[i] for i in range(len(rows)) if i not in dont_care)
     return {
         "task": f"Truth table of `{problem.strip()[:80]}`",
-        "result": f"Simplest form: **Y = {_logic_tex(simplest)}**",
+        "result": f"Simplest form: **Y = {_logic_tex(simplest)}** (sum of products), "
+                  f"**Y = {_pos_text(pos)}** (product of sums)",
         "table": table,
-        "kmap": _kmap(simplest, inputs),
+        "kmap": _kmap(simplest, inputs, dont_care),
+        "sop": _sop_line(simplest),
         "ok": ok,
     }
 
