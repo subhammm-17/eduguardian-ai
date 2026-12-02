@@ -10,7 +10,7 @@ Live site (if it is running): https://eduguardian-ai-efw1.onrender.com
 
 | Part | What the student gets |
 |---|---|
-| **Ask** | Streamed answers with maths (KaTeX), tables, logic-circuit drawings, flowcharts and a 3-D Bloch sphere. Gemini answers first, Groq takes over if Gemini fails. |
+| **Ask** | Streamed answers with maths (KaTeX), tables, logic-circuit drawings, flowcharts and a 3-D Bloch sphere. Groq answers first; if it fails or is slow (no words after 8 seconds), Gemini takes over. |
 | **Verified answers** | After a Normal answer, an exact tool works the problem out again. Same result: a green **Verified** badge. Different result: a yellow **Check this answer** box with the tool's result. Maths uses SymPy (equations, derivatives, integrals, limits, simplifying), digital logic a truth-table engine, quantum a state-vector simulator. |
 | **Graphs and drawings** | Maths answers get an exact graph (roots, derivative, area under a curve). Digital-logic answers get a **Karnaugh map** with the groups of the simplest form circled. Quantum answers get a **circuit diagram** of the circuit the simulator ran. |
 | **Exam-style answers** | "Answer style" on the Ask page: Standard, Step by step, 2-mark (short) or 10-mark (exam layout with headings). |
@@ -71,7 +71,7 @@ The AI needs keys in a file called **`backend/.env`**. You type them in yourself
 into a chat (including with Claude), a screenshot or a commit. `.env` is already in `.gitignore`,
 so Git will not upload it.
 
-1. Get a free key from Google AI Studio (Gemini) and, as a backup, one from Groq.
+1. Get a free key from Groq (it answers first) and one from Google AI Studio (Gemini, the backup, which also reads photos).
 2. In Git Bash, from the project folder, open the file in Notepad:
 
    ```bash
@@ -108,7 +108,7 @@ python test_tutor.py
 python test_notes.py
 ```
 
-Every line should say **PASS**. `test_verify.py` has 26 checks (right answers accepted, wrong ones caught,
+Every line should say **PASS**. `test_verify.py` has 32 checks (right answers accepted, wrong ones caught,
 unsafe input refused). `test_tutor.py` has 52 checks for Socratic mode, Check my working, the confidence score
 and the integrity guard; it uses a stand-in AI, so it needs no key. `test_notes.py` has 17 checks for
 answers from your notes (search, citations, the "My notes only" switch, and that nobody else can read your file). Useful numbers for the report.
@@ -141,7 +141,7 @@ answers from your notes (search, citations, the "My notes only" switch, and that
 - **Frontend:** plain HTML, CSS and JavaScript (no build step), in `public/`.
   CDN libraries with pinned versions: marked, DOMPurify, KaTeX, Mermaid.
 - **Backend:** Python FastAPI in `backend/` (it also serves the website).
-  Gemini (main) and Groq (backup) for AI; SymPy + matplotlib for checking and graphs; pypdf for notes.
+  Groq (main) and Gemini (backup, and photos) for AI; SymPy + matplotlib for checking and graphs; pypdf for notes.
 - **Database:** SQLite file `backend/users.db` on your computer; Postgres (Neon) online.
 - **Hosting:** Render, from `render.yaml`. See [DEPLOY.md](./DEPLOY.md).
 
